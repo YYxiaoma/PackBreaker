@@ -543,6 +543,57 @@ async def test_rousi_pro_candidate_search_uses_public_schema_without_credentials
 
 
 @pytest.mark.asyncio
+async def test_rousi_search_uses_web_session_cookie_without_leaking_api_key() -> None:
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.path == "/api/points/attendance/stats":
+            assert request.headers.get("api-token") == _KEY
+            assert request.headers.get("cookie") is None
+            assert request.headers.get("authorization") is None
+            return httpx2.Response(200, json={"code": 0, "data": {}})
+        assert request.url.path == "/api/v1/torrents"
+        assert request.headers.get("cookie") == _COOKIE
+        assert request.headers.get("api-token") is None
+        assert request.headers.get("authorization") is None
+        assert request.url.params["query"] == "sone"
+        return httpx2.Response(
+            200,
+            json={
+                "limit": 10,
+                "offset": 0,
+                "total": 41,
+                "items": [
+                    {
+                        "id": 901,
+                        "name": "Synthetic.SONE.2026.1080p.WEB-DL",
+                        "size_bytes": 4294967296,
+                        "seeders": 3,
+                        "leechers": 1,
+                        "category": {"id": 1, "name": "movie"},
+                        "uploaded_at": "2026-11-27T04:00:00Z",
+                    }
+                ],
+            },
+        )
+
+    adapter = SiteAdapterFactory(transport=httpx2.MockTransport(handler)).create(
+        kind=SiteKind.ROUSI_PRO,
+        base_url=_ORIGIN,
+        credential_kind=SiteCredentialKind.API_KEY,
+        credential=_KEY,
+        download_cookie=_COOKIE,
+    )
+    assert (await adapter.test_connection()).site_id == "rousi_pro"
+    page = await adapter.search(SearchQuery(("sone",), SearchMediaType.MOVIE, page=1, page_size=10))
+    assert page.total_hint == 41
+    assert len(page.items) == 1
+    assert page.items[0].torrent_id == "901"
+    assert len(requests) == 2
+
+
+@pytest.mark.asyncio
 async def test_rousi_query_uses_real_offset_and_accepts_offset_only_metadata() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/api/v1/torrents"
@@ -689,7 +740,8 @@ async def test_rousi_isolated_analysis_refuses_incomplete_search_candidate(
         requests.append(request.url.path)
         assert request.url.path == "/api/v1/torrents"
         assert request.headers.get("api-token") is None
-        assert request.headers.get("cookie") is None
+        # 隔离分析模式带 Web 会话 Cookie 搜索，取种前仍须校验候选字段完整性。
+        assert request.headers.get("cookie") == _COOKIE
         return httpx2.Response(
             200,
             json={

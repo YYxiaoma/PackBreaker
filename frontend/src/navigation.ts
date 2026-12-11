@@ -11,6 +11,7 @@ export type PrimaryRoute = (typeof PRIMARY_ROUTE_NAMES)[number];
 export const SECONDARY_ROUTE_NAMES = [
   '数据拆包',
   '数据去重',
+  '辅种任务',
   '做种健康巡查',
   '站点资产趋势',
   '种子收益分析',
@@ -18,6 +19,7 @@ export const SECONDARY_ROUTE_NAMES = [
   'CookieCloud配置',
   '站点配置',
   '下载器配置',
+  'IYUU配置',
   '通知配置',
   '日志浏览',
   'Agent配置',
@@ -29,6 +31,7 @@ export type SecondaryRoute = (typeof SECONDARY_ROUTE_NAMES)[number];
 export const SECONDARY_ROUTE_PATHS = {
   数据拆包: '任务中心/数据拆包',
   数据去重: '任务中心/数据去重',
+  辅种任务: '任务中心/辅种任务',
   做种健康巡查: '监控中心/做种健康巡查',
   站点资产趋势: '监控中心/站点资产趋势',
   种子收益分析: '监控中心/种子收益分析',
@@ -36,6 +39,7 @@ export const SECONDARY_ROUTE_PATHS = {
   CookieCloud配置: '配置中心/CookieCloud配置',
   站点配置: '配置中心/站点配置',
   下载器配置: '配置中心/下载器配置',
+  IYUU配置: '配置中心/IYUU配置',
   通知配置: '系统管理/通知配置',
   日志浏览: '系统管理/日志浏览',
   Agent配置: '系统管理/Agent配置',
@@ -55,15 +59,16 @@ export const DEFAULT_ROUTE_BY_PRIMARY: Record<Exclude<PrimaryRoute, '总览'>, S
 
 export const NAVIGATION_GROUPS = [
   { name: '总览', children: [] },
-  { name: '任务中心', children: ['数据拆包', '数据去重'] },
+  { name: '任务中心', children: ['数据拆包', '数据去重', '辅种任务'] },
   { name: '监控中心', children: ['做种健康巡查', '站点资产趋势', '种子收益分析', '辅种覆盖情况'] },
-  { name: '配置中心', children: ['CookieCloud配置', '站点配置', '下载器配置'] },
+  { name: '配置中心', children: ['CookieCloud配置', '站点配置', '下载器配置', 'IYUU配置'] },
   { name: '系统管理', children: ['通知配置', '日志浏览', 'Agent配置', '备份恢复'] },
 ] as const;
 
 const ROUTE_PARENT: Record<SecondaryRoutePath, PrimaryRoute> = {
   [SECONDARY_ROUTE_PATHS.数据拆包]: '任务中心',
   [SECONDARY_ROUTE_PATHS.数据去重]: '任务中心',
+  [SECONDARY_ROUTE_PATHS.辅种任务]: '任务中心',
   [SECONDARY_ROUTE_PATHS.做种健康巡查]: '监控中心',
   [SECONDARY_ROUTE_PATHS.站点资产趋势]: '监控中心',
   [SECONDARY_ROUTE_PATHS.种子收益分析]: '监控中心',
@@ -71,6 +76,7 @@ const ROUTE_PARENT: Record<SecondaryRoutePath, PrimaryRoute> = {
   [SECONDARY_ROUTE_PATHS.CookieCloud配置]: '配置中心',
   [SECONDARY_ROUTE_PATHS.站点配置]: '配置中心',
   [SECONDARY_ROUTE_PATHS.下载器配置]: '配置中心',
+  [SECONDARY_ROUTE_PATHS.IYUU配置]: '配置中心',
   [SECONDARY_ROUTE_PATHS.通知配置]: '系统管理',
   [SECONDARY_ROUTE_PATHS.日志浏览]: '系统管理',
   [SECONDARY_ROUTE_PATHS.Agent配置]: '系统管理',
@@ -87,6 +93,9 @@ const LEGACY_ROUTE_ALIASES: Record<string, Route> = {
   'AI 助手': SECONDARY_ROUTE_PATHS.Agent配置,
   CookieCloud: SECONDARY_ROUTE_PATHS.CookieCloud配置,
   CookieCloud同步: SECONDARY_ROUTE_PATHS.CookieCloud配置,
+  IYUU: SECONDARY_ROUTE_PATHS.IYUU配置,
+  索引配置: SECONDARY_ROUTE_PATHS.IYUU配置,
+  跨站索引: SECONDARY_ROUTE_PATHS.IYUU配置,
   站点配置: SECONDARY_ROUTE_PATHS.站点配置,
   配置中心: SECONDARY_ROUTE_PATHS.CookieCloud配置,
   系统管理: SECONDARY_ROUTE_PATHS.通知配置,
@@ -99,6 +108,9 @@ const LEGACY_ROUTE_ALIASES: Record<string, Route> = {
   收益归因: SECONDARY_ROUTE_PATHS.种子收益分析,
   种子收益: SECONDARY_ROUTE_PATHS.种子收益分析,
   '监控中心/种子收益': SECONDARY_ROUTE_PATHS.种子收益分析,
+  辅种: SECONDARY_ROUTE_PATHS.辅种任务,
+  跨站辅种: SECONDARY_ROUTE_PATHS.辅种任务,
+  辅种计划: SECONDARY_ROUTE_PATHS.辅种任务,
   覆盖率: SECONDARY_ROUTE_PATHS.辅种覆盖情况,
   辅种覆盖率: SECONDARY_ROUTE_PATHS.辅种覆盖情况,
   '监控中心/辅种覆盖率': SECONDARY_ROUTE_PATHS.辅种覆盖情况,

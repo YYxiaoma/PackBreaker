@@ -127,6 +127,7 @@ docker logs packbreaker
 - 生产环境请固定正式版本标签或不可变 digest，不要只依赖可移动标签。
 - 媒体目录必须在宿主机真实存在，且 `PUID` / `PGID` 对它有读写权限。
 - 种子暂存默认写入 `/config/torrents`，随 `packbreaker-config` 卷一起持久化，**不需要额外挂载数据卷**；确有需要时可用 `PACKBREAKER_TORRENT_STORE_DIR` 覆盖。
+- 使用 Transmission 4.1+ 时，其 RPC 只返回 `.torrent` 文件路径而不返回内容。把 TR 的 `config/torrents` 目录挂载或镜像到本机，并用 `PACKBREAKER_TRANSMISSION_TORRENT_DIR` 指向它，跨站辅种的 `pieces-hash` 召回层对 TR 源才生效；不配置则自动降级为名称召回。
 - Hardlink 要求源与目标位于同一文件系统；无法硬链接时才按执行计划使用 COPY。
 - 不挂载 `docker.sock` 时，用 `docker compose pull && docker compose up -d` 升级；Web 一键升级需要该高权限挂载。
 

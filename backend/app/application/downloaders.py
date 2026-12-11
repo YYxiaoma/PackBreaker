@@ -133,11 +133,13 @@ class DownloaderService:
         *,
         data_root: Path,
         adapter_factory: DownloaderAdapterFactory | None = None,
+        transmission_torrent_dir: Path | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._secret_store = secret_store
         self._data_root = data_root.resolve(strict=False)
         self._adapter_factory = adapter_factory or DownloaderAdapterFactory()
+        self._transmission_torrent_dir = transmission_torrent_dir
 
     def list_downloaders(self) -> list[DownloaderView]:
         with self._session_factory() as session:
@@ -377,6 +379,7 @@ class DownloaderService:
             adapter=self._adapter_factory.create_transmission(
                 base_url=base_url,
                 credential=credential,
+                torrent_dir=self._transmission_torrent_dir,
             ),
             data_root=self._data_root,
         )

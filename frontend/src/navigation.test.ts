@@ -16,12 +16,12 @@ describe('v1.1.4 navigation', () => {
     expect(PRIMARY_ROUTE_NAMES).toEqual(['总览', '任务中心', '监控中心', '配置中心', '系统管理']);
     expect(NAVIGATION_GROUPS).toEqual([
       { name: '总览', children: [] },
-      { name: '任务中心', children: ['数据拆包', '数据去重'] },
+      { name: '任务中心', children: ['数据拆包', '数据去重', '辅种任务'] },
       {
         name: '监控中心',
         children: ['做种健康巡查', '站点资产趋势', '种子收益分析', '辅种覆盖情况'],
       },
-      { name: '配置中心', children: ['CookieCloud配置', '站点配置', '下载器配置'] },
+      { name: '配置中心', children: ['CookieCloud配置', '站点配置', '下载器配置', 'IYUU配置'] },
       { name: '系统管理', children: ['通知配置', '日志浏览', 'Agent配置', '备份恢复'] },
     ]);
   });
@@ -33,6 +33,7 @@ describe('v1.1.4 navigation', () => {
     expect(getDefaultRoute('任务中心')).toBe(SECONDARY_ROUTE_PATHS.数据拆包);
     expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.数据拆包)).toBe('任务中心');
     expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.站点配置)).toBe('配置中心');
+    expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.IYUU配置)).toBe('配置中心');
     expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.Agent配置)).toBe('系统管理');
     expect(normalizeRoute('监控中心')).toBe(SECONDARY_ROUTE_PATHS.做种健康巡查);
     expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.做种健康巡查)).toBe('监控中心');
@@ -43,6 +44,9 @@ describe('v1.1.4 navigation', () => {
     expect(normalizeRoute('收益归因')).toBe(SECONDARY_ROUTE_PATHS.种子收益分析);
     expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.辅种覆盖情况)).toBe('监控中心');
     expect(normalizeRoute('覆盖率')).toBe(SECONDARY_ROUTE_PATHS.辅种覆盖情况);
+    expect(getPrimaryRoute(SECONDARY_ROUTE_PATHS.辅种任务)).toBe('任务中心');
+    expect(normalizeRoute('辅种')).toBe(SECONDARY_ROUTE_PATHS.辅种任务);
+    expect(normalizeRoute('跨站辅种')).toBe(SECONDARY_ROUTE_PATHS.辅种任务);
   });
 
   it('redirects the previous menu names to the renamed routes', () => {
@@ -89,6 +93,8 @@ describe('v1.1.4 navigation', () => {
     expect(normalizeRoute('AI助手')).toBe(SECONDARY_ROUTE_PATHS.Agent配置);
     expect(normalizeRoute('AI 助手')).toBe(SECONDARY_ROUTE_PATHS.Agent配置);
     expect(normalizeRoute('CookieCloud同步')).toBe(SECONDARY_ROUTE_PATHS.CookieCloud配置);
+    expect(normalizeRoute('IYUU')).toBe(SECONDARY_ROUTE_PATHS.IYUU配置);
+    expect(normalizeRoute('索引配置')).toBe(SECONDARY_ROUTE_PATHS.IYUU配置);
     expect(normalizeRoute('unknown')).toBe('总览');
     expect(PRIMARY_ROUTE_NAMES).not.toContain('站点管理' as never);
     expect(PRIMARY_ROUTE_NAMES).not.toContain('系统设置' as never);
