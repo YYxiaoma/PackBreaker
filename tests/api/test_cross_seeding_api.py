@@ -10,6 +10,7 @@ from backend.app.api.dependencies import (
     require_admin_principal,
 )
 from backend.app.config import AppSettings
+from backend.app.infrastructure.persistence.models import Downloader, Site
 from backend.app.main import create_app
 
 
@@ -25,6 +26,40 @@ def test_cross_seeding_api_task_and_batch_skeleton(tmp_path: Path) -> None:
     app.dependency_overrides[require_admin_csrf_principal] = lambda: principal
 
     with TestClient(app, base_url="https://testserver") as client:
+        # 作用域校验需要下载器与站点真实存在，先落最小记录
+        with app.state.runtime.session_factory() as session:
+            session.add(
+                Downloader(
+                    id="downloader-a",
+                    name="下载器A",
+                    type="QBITTORRENT",
+                    base_url="http://127.0.0.1:8080",
+                    # 停用的下载器不会被扫描（无凭据也会连接失败），仅用于通过作用域校验
+                    enabled=False,
+                )
+            )
+            session.add(
+                Site(
+                    id="site-mteam",
+                    name="mteam",
+                    type="MTEAM",
+                    base_url="https://kp.m-team.cc",
+                    credential_kind="API_KEY",
+                    enabled=True,
+                )
+            )
+            session.add(
+                Site(
+                    id="site-ubits",
+                    name="ubits",
+                    type="UBITS",
+                    base_url="https://ubits.club",
+                    credential_kind="COOKIE",
+                    enabled=True,
+                )
+            )
+            session.commit()
+
         summary = client.get("/api/v1/cross-seeding/summary")
         assert summary.status_code == 200
         assert summary.json()["auto_approved"] is False
@@ -86,6 +121,28 @@ def test_cross_seeding_api_task_and_batch_skeleton(tmp_path: Path) -> None:
             json={"name": "空范围", "source_downloader_ids": [], "target_sites": ["mteam"]},
         )
         assert empty_scope.status_code == 422
+
+        unknown_downloader = client.post(
+            "/api/v1/cross-seeding/tasks",
+            json={
+                "name": "不存在的下载器",
+                "source_downloader_ids": ["downloader-missing"],
+                "target_sites": ["mteam"],
+            },
+        )
+        assert unknown_downloader.status_code == 422
+        assert "下载器不存在或已删除" in unknown_downloader.json()["detail"]
+
+        unknown_site = client.post(
+            "/api/v1/cross-seeding/tasks",
+            json={
+                "name": "未启用的站点",
+                "source_downloader_ids": ["downloader-a"],
+                "target_sites": ["nosuchsite"],
+            },
+        )
+        assert unknown_site.status_code == 422
+        assert "站点未启用或不存在" in unknown_site.json()["detail"]
 
         listing = client.get("/api/v1/cross-seeding/tasks")
         assert listing.status_code == 200

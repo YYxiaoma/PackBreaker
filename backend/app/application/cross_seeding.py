@@ -19,7 +19,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.application.cross_seeding_execution import CrossSeedExecutionService
@@ -47,6 +47,7 @@ from backend.app.domain.cross_seeding import (
     CrossSeedSourceStateStatus,
     CrossSeedTaskStatus,
     next_schedule_at,
+    normalize_site_key,
     scan_schedule_windows,
     validate_schedule,
 )
@@ -61,6 +62,7 @@ from backend.app.infrastructure.persistence.models import (
     CrossSeedSource,
     CrossSeedSourceState,
     CrossSeedTask,
+    Site,
     new_uuid,
     utc_now,
 )
@@ -565,6 +567,7 @@ class CrossSeedService:
         self._session_factory = session_factory
         self._timezone = timezone
         self._downloader_service = downloader_service
+        self._site_service = site_service
         self._hash_index = hash_index
         # 通知是可选的旁路能力：未装配（测试、单测）时直接跳过，不影响主流程。
         self._notifications = notification_service
@@ -1029,8 +1032,46 @@ class CrossSeedService:
                 raise _not_found()
             return _task_view(row)
 
+    # ------------------------------------------------------------------
+    # 作用域校验
+    # ------------------------------------------------------------------
+
+    def _validate_scope(
+        self,
+        *,
+        downloader_ids: list[str] | None,
+        target_sites: list[str] | None,
+    ) -> None:
+        """拒绝不存在的下载器 id 与未启用的站点，避免任务建完扫出 0 个源。
+
+        未装配对应服务（单测、脚本）时跳过：无法校验不等于要拒绝。
+        """
+
+        if downloader_ids and self._downloader_service is not None:
+            known_downloaders = {view.id for view in self._downloader_service.list_downloaders()}
+            unknown = [item for item in downloader_ids if item not in known_downloaders]
+            if unknown:
+                raise _invalid(f"下载器不存在或已删除：{'、'.join(unknown[:3])}")
+        if target_sites and self._site_service is not None:
+            with self._session_factory() as session:
+                known_sites = {
+                    normalize_site_key(item)
+                    for item in session.scalars(
+                        select(Site.type).where(Site.enabled.is_(True))
+                    ).all()
+                }
+            unknown_sites = [
+                item for item in target_sites if normalize_site_key(item) not in known_sites
+            ]
+            if unknown_sites:
+                raise _invalid(f"站点未启用或不存在：{'、'.join(unknown_sites[:3])}")
+
     def create_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         values = _task_payload(payload)
+        self._validate_scope(
+            downloader_ids=list(values.get("source_downloader_ids") or []),
+            target_sites=list(values.get("target_sites") or []),
+        )
         now = utc_now()
         next_run = _next_run_at_for(
             schedule_mode=str(values.get("schedule_mode") or ""),
@@ -1065,6 +1106,10 @@ class CrossSeedService:
             if row.version != expected_version:
                 raise _version_conflict()
             values = _task_payload(payload, partial=True, current=_task_view(row))
+            self._validate_scope(
+                downloader_ids=values.get("source_downloader_ids"),
+                target_sites=values.get("target_sites"),
+            )
             for key, value in values.items():
                 setattr(row, key, value)
             now = utc_now()
@@ -1465,7 +1510,7 @@ class CrossSeedService:
         """一次推进结束后释放认领，让下个 tick 立刻可以继续推同一批次。
 
         与运行记录的差别在于：批次会跨多个 tick，如果照运行那样「认领后等
-        完成」，一次 7000 源的扫描会让它独占十���分钟，无法逐步推进。
+        完成」，一次 7000 源的扫描会让它独占十几分钟，无法逐步推进。
         """
 
         with self._session_factory() as session:
@@ -1577,6 +1622,9 @@ class CrossSeedService:
                     CrossSeedBatch.task_id == task_id,
                     CrossSeedBatch.id != exclude,
                     CrossSeedBatch.status == CrossSeedBatchStatus.COMPLETED.value,
+                    # 试运行不产生任何真实动作，不能推进「只跑新增」的基线，
+                    # 否则用户试运行一次再关掉试运行，第一批正式执行会空转。
+                    CrossSeedBatch.dry_run.is_(False),
                 )
             )
             return value
@@ -1791,12 +1839,20 @@ class CrossSeedService:
         remaining_sources = max_sources - dispatched_total if max_sources > 0 else len(pending)
         remaining_adds = max_adds - added_total - inflight
         if remaining_adds <= 0:
-            self._skip_pending(batch_id, CrossSeedBatchItemReason.ADD_BUDGET, "本轮 ADD 预算已用尽")
+            self._skip_pending(
+                batch_id,
+                CrossSeedBatchItemReason.ADD_BUDGET,
+                "本轮 ADD 预算已用尽",
+                defer=True,
+            )
             self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
             return True
         if remaining_sources <= 0:
             self._skip_pending(
-                batch_id, CrossSeedBatchItemReason.SOURCE_BUDGET, "本轮源处理上限已用尽"
+                batch_id,
+                CrossSeedBatchItemReason.SOURCE_BUDGET,
+                "本轮源处理上限已用尽",
+                defer=True,
             )
             self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
             return True
@@ -1950,7 +2006,14 @@ class CrossSeedService:
             row.updated_at = now
             session.commit()
 
-    def _skip_pending(self, batch_id: str, reason: str, detail: str) -> None:
+    def _skip_pending(
+        self,
+        batch_id: str,
+        reason: str,
+        detail: str,
+        *,
+        defer: bool = False,
+    ) -> None:
         now = utc_now()
         with self._session_factory() as session:
             begin_immediate_write(session)
@@ -1969,6 +2032,18 @@ class CrossSeedService:
                 row.skip_reason = reason
                 row.skip_detail = detail
                 row.updated_at = now
+            if defer:
+                # 因预算没轮到的源并没有被评估过：不登记补跑的话，下一批算
+                # NOT_NEW 时会把它们当「上次成功前已入库」永久跳过，只跑新增
+                # 模式下大库第一批之后就不会再处理剩下的源了。
+                session.execute(
+                    update(CrossSeedSource)
+                    .where(
+                        CrossSeedSource.source_key.in_([row.source_key for row in rows]),
+                        CrossSeedSource.deferred_at.is_(None),
+                    )
+                    .values(deferred_at=now, updated_at=now)
+                )
             batch = session.get(CrossSeedBatch, batch_id)
             if batch is not None:
                 since = dict(batch.skip_reasons or {})
@@ -2299,6 +2374,7 @@ class CrossSeedService:
         if scanner is None:
             raise _invalid("未配置下载器服务，无法试算")
         downloader_ids = _downloader_ids(payload.get("source_downloader_ids"))
+        self._validate_scope(downloader_ids=downloader_ids, target_sites=None)
         source_filter = _filter_from_payload(payload.get("source_filters") or {})
         outcome = await scanner.scan_with_stats(
             downloader_ids=downloader_ids,

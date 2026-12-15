@@ -91,7 +91,9 @@
 
 - **首次全量、后续只跑新增**（`only_new_since_last_run` 默认开）：任务从未有成功
   批次时全量；之后只派发 `first_seen_at` 晚于上一次成功批次 `finished_at` 的源。
-  其余命中源在批次明细里记 `NOT_NEW`。
+  其余命中源在批次明细里记 `NOT_NEW`。试运行批次不推进这个基线 —— 否则先试运行
+  再关掉试运行，第一批正式执行会全部被判 `NOT_NEW` 而空转；被预算挤掉的源走上面
+  的补跑标记重新纳入。
 - **已辅种账本** `cross_seed_source_state`（source_key × target_site）：执行收尾时
   按候选终态 upsert（ADDED / EXISTS / FAILED）。`skip_seeded_sites` 开启时，该源在
   所有目标站都 ADDED/EXISTS 就跳过（记 `ALREADY_SEEDED`）；任务新增站点后，该源在
@@ -111,7 +113,10 @@
     且任务 `max_name_search_per_run > 0`；预算本来就是 0 的任务不登记，避免每批都把这些
     源按「仅索引」重派一遍）；
   - 运行因站点不可用失败（`CROSS_SEED_SITE_UNAVAILABLE`）：取种超时、索引命中指向的
-    种子已被站点删除等，属于环境问题而非源本身的问题。
+    种子已被站点删除等，属于环境问题而非源本身的问题；
+  - 本批因 `max_adds_per_run` / `max_sources_per_run` 预算被跳过（`ADD_BUDGET` /
+    `SOURCE_BUDGET`）：这些源根本没被评估过，不登记补跑的话，下一批按
+    `first_seen_at <= 上次成功批次 finished_at` 会被判 `NOT_NEW` 永久跳过。
 - **索引陈旧命中会失效并回退关键词搜索**：执行前取种时站点若返回 `SITE_NOT_FOUND` /
   `SITE_INVALID_RESPONSE`（详情页无下载链接、响应不是 bencode），把
   `cross_seed_hash_hit` 里这条命中标成 `SITE_DELETED`（沿用已有 TTL）。下一批该站不再被
@@ -120,6 +125,9 @@
 - **通知**：任务 `notify` 打开且批次非试运行、结果为 `SUCCESS` / `EXISTS` / `FAILED`
   时，投递产品事件 `CROSS_SEED_BATCH_RESULT`（标题「跨站辅种批次结束」，正文带任务名）；
   `SKIPPED` 与试运行不打扰。
+- **作用域校验**：创建/更新任务与试算时校验 `source_downloader_ids` 指向存在的下载器、
+  `target_sites` 属于已启用站点；拼错或已删除直接 422（`CROSS_SEED_PLAN_INVALID`），
+  避免任务建好却扫出 0 个源的静默失败。
 
 ## 2. 三层召回
 

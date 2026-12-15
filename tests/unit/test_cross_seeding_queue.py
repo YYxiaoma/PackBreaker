@@ -12,11 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.application.cross_seeding import CrossSeedService
 from backend.app.application.cross_seeding_driver import CrossSeedDriver
 from backend.app.application.cross_seeding_sources import ScanOutcome
+from backend.app.application.errors import ApplicationError
 from backend.app.infrastructure.persistence.base import Base
 from backend.app.infrastructure.persistence.database import (
     create_session_factory,
@@ -27,6 +29,7 @@ from backend.app.infrastructure.persistence.models import (
     CrossSeedSource,
     CrossSeedSourceState,
     CrossSeedTask,
+    Site,
 )
 
 
@@ -623,3 +626,178 @@ def test_site_unavailable_run_defers_source_for_next_batch(tmp_path: Path) -> No
     asyncio.run(driver.run_once())
     batch = service.get_batch(second)
     assert [run["source_key"] for run in batch["runs"]] == ["k1"]
+
+
+def test_add_budget_skipped_sources_are_retried_in_next_batch(tmp_path: Path) -> None:
+    """被 ADD 预算挤掉的源没被评估过：不能因为「只跑新增」在下一批消失。"""
+
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100), _source("k2", "电影B", 200)]))
+    _wire(service, matching=_FakeMatching(_plan()), execution=_FakeExecution(factory))
+    asyncio.run(service.scan_sources())
+    task = service.create_task(
+        _task_payload(only_new_since_last_run=True, max_adds_per_run=1, max_name_search_per_run=2)
+    )
+    first = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4)
+    for _ in range(4):
+        asyncio.run(driver.run_once())
+    batch1 = service.get_batch(first)
+    assert batch1["status"] == "COMPLETED"
+    assert batch1["skip_reasons"]["ADD_BUDGET"] == 1
+    assert [run["source_key"] for run in batch1["runs"]] == ["k1"]
+    with factory() as session:
+        row = session.get(CrossSeedSource, "k2")
+        assert row is not None and row.deferred_at is not None
+
+    second, _ = service._create_batch(  # noqa: SLF001
+        task=service.get_task(task["id"]),
+        trigger_label="第二轮",
+        trigger_kind="MANUAL",
+        idempotency_key="test-add-budget-second",
+        window_start=None,
+        window_end=None,
+    )
+    for _ in range(3):
+        asyncio.run(driver.run_once())
+    batch2 = service.get_batch(second)
+    assert [run["source_key"] for run in batch2["runs"]] == ["k2"]
+
+
+def test_dry_run_batch_does_not_advance_only_new_baseline(tmp_path: Path) -> None:
+    """试运行批次不产生真实动作，关掉试运行后的第一批正式执行必须照常跑。"""
+
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    _wire(service, matching=_FakeMatching(_plan()), execution=_FakeExecution(factory))
+    asyncio.run(service.scan_sources())
+    task = service.create_task(
+        _task_payload(only_new_since_last_run=True, dry_run=True, max_name_search_per_run=2)
+    )
+    first = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4)
+    for _ in range(4):
+        asyncio.run(driver.run_once())
+    assert service.get_batch(first)["result"] == "DRY_RUN"
+
+    current = service.get_task(task["id"])
+    service.update_task(task["id"], expected_version=current["version"], payload={"dry_run": False})
+    second, _ = service._create_batch(  # noqa: SLF001
+        task=service.get_task(task["id"]),
+        trigger_label="转正式执行",
+        trigger_kind="MANUAL",
+        idempotency_key="test-dry-baseline",
+        window_start=None,
+        window_end=None,
+    )
+    for _ in range(3):
+        asyncio.run(driver.run_once())
+    batch2 = service.get_batch(second)
+    assert [run["source_key"] for run in batch2["runs"]] == ["k1"]
+
+
+class _DriverPortStub:
+    """只够 run_once 跑一轮的最小端口替身。"""
+
+    def __init__(self) -> None:
+        self.released: list[str] = []
+        self.advanced: list[str] = []
+
+    def list_due_task_ids(self, *, now: Any, limit: int = 10) -> tuple[str, ...]:
+        return ()
+
+    def enqueue_scheduled_tasks(self, task_id: str, *, now: Any, budget: int) -> tuple[str, ...]:
+        return ()
+
+    def enqueue_scheduled_task(self, task_id: str, *, now: Any) -> str | None:
+        return None
+
+    def list_runnable_batch_ids(
+        self, *, limit: int = 2, stale_seconds: int = 600
+    ) -> tuple[str, ...]:
+        return ("b1",)
+
+    def claim_batch(self, batch_id: str, *, stale_seconds: int = 600) -> bool:
+        return False
+
+    def release_batch(self, batch_id: str) -> None:
+        self.released.append(batch_id)
+
+    async def advance_batch(self, batch_id: str) -> dict[str, Any] | None:
+        self.advanced.append(batch_id)
+        return None
+
+    def list_runnable_run_ids(self, *, limit: int = 4, stale_seconds: int = 600) -> tuple[str, ...]:
+        return ()
+
+    def claim_run(self, run_id: str, *, stale_seconds: int = 600) -> bool:
+        return False
+
+    async def execute_claimed_run(self, run_id: str) -> dict[str, Any] | None:
+        return None
+
+    def list_runnable_scan_ids(
+        self, *, limit: int = 1, stale_seconds: int = 600
+    ) -> tuple[str, ...]:
+        return ()
+
+    def claim_scan_job(self, scan_id: str, *, stale_seconds: int = 600) -> bool:
+        return False
+
+    async def execute_claimed_scan(self, scan_id: str) -> dict[str, Any] | None:
+        return None
+
+
+def test_driver_does_not_release_batch_it_failed_to_claim() -> None:
+    port = _DriverPortStub()
+    driver = CrossSeedDriver(port, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+    assert port.released == []
+    assert port.advanced == []
+
+
+class _FakeDownloaderService:
+    def __init__(self, ids: tuple[str, ...]) -> None:
+        self._ids = ids
+
+    def list_downloaders(self) -> list[Any]:
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(id=item) for item in self._ids]
+
+
+def test_task_scope_rejects_unknown_downloader_and_disabled_site(tmp_path: Path) -> None:
+    factory = _factory(tmp_path)
+    service = CrossSeedService(
+        factory,
+        downloader_service=_FakeDownloaderService(("dl-ok",)),  # type: ignore[arg-type]
+        site_service=object(),
+    )
+    with factory() as session:
+        session.add(
+            Site(
+                id="site-mteam",
+                name="mteam",
+                type="MTEAM",
+                base_url="https://kp.m-team.cc",
+                credential_kind="API_KEY",
+                enabled=True,
+            )
+        )
+        session.commit()
+
+    with pytest.raises(ApplicationError) as bad_downloader:
+        service.create_task(_task_payload(source_downloader_ids=["dl-missing"]))
+    assert bad_downloader.value.code == "CROSS_SEED_PLAN_INVALID"
+    assert "下载器不存在或已删除" in bad_downloader.value.detail
+
+    with pytest.raises(ApplicationError) as bad_site:
+        service.create_task(_task_payload(source_downloader_ids=["dl-ok"], target_sites=["nope"]))
+    assert "站点未启用或不存在" in bad_site.value.detail
+
+    created = service.create_task(
+        _task_payload(source_downloader_ids=["dl-ok"], target_sites=["mteam"])
+    )
+    assert created["source_downloader_ids"] == ["dl-ok"]

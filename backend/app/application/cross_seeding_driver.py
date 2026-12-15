@@ -251,6 +251,7 @@ class CrossSeedDriver:
             stale_seconds=self._stale_seconds,
         )
         for batch_id in batch_ids:
+            claimed = False
             try:
                 claimed = await asyncio.to_thread(
                     self._service.claim_batch,
@@ -273,8 +274,10 @@ class CrossSeedDriver:
                 continue
             finally:
                 # 批次会跨多个 tick，推进一步就释放认领，否则下个 tick 只能等到
-                # 认领超时才能继续推同一批次。
-                await asyncio.to_thread(self._service.release_batch, batch_id)
+                # 认领超时才能继续推同一批次。只释放自己认领到的批次：认领失败
+                # 说明有别的执行者正持有它，清掉认领会破坏对方的互斥。
+                if claimed:
+                    await asyncio.to_thread(self._service.release_batch, batch_id)
             advanced += 1
         return advanced, failed
 
