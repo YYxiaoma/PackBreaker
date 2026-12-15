@@ -4026,6 +4026,18 @@
             "title": "Failed Today",
             "type": "integer"
           },
+          "last_scanned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Scanned At"
+          },
           "run_count": {
             "title": "Run Count",
             "type": "integer"

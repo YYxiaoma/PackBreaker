@@ -25,6 +25,7 @@ from backend.app.infrastructure.adapters.downloaders import (
     QbittorrentAddResult,
     QbittorrentTorrentState,
 )
+from backend.app.infrastructure.adapters.site_errors import SiteAdapterError
 from backend.app.infrastructure.persistence.base import Base
 from backend.app.infrastructure.persistence.database import configure_sqlite_engine
 from backend.app.infrastructure.persistence.models import (
@@ -70,9 +71,12 @@ class _FakeSiteAdapter:
     def __init__(self, content: bytes) -> None:
         self._content = content
         self.fetched: list[str] = []
+        self.error: Exception | None = None
 
     async def fetch_torrent(self, torrent_id: str) -> TorrentPayload:
         self.fetched.append(torrent_id)
+        if self.error is not None:
+            raise self.error
         return TorrentPayload("site-a", torrent_id, self._content)
 
 
@@ -433,3 +437,36 @@ def test_missing_source_path_is_rejected_without_scanning_whole_download_dir(
     assert result["error_code"] == "CROSS_SEED_SOURCE_MISSING"
     assert "gone-directory" in (result["detail"] or "")
     assert downloader.added == []
+
+
+def test_torrent_fetch_failure_surfaces_adapter_code_and_message(tmp_path: Path) -> None:
+    """取种失败要能说清是「Cookie 失效」还是「页面结构变了」，不能只剩异常类名。"""
+
+    content = b"abcdefgh"
+    torrent = _single_file_torrent("movie.mkv", content)
+    service, _downloader, provider, factory, run_id, cand_id, source = _store(
+        tmp_path, source_content=content, torrent=torrent
+    )
+    provider.adapter.error = SiteAdapterError(
+        "SITE_AUTH_FAILED", "NexusPHP Cookie 无效或会话已失效"
+    )
+    result = asyncio.run(
+        service.execute_candidates(
+            run_id=run_id,
+            source=source,
+            candidates=[
+                {
+                    "id": cand_id,
+                    "site_key": "site-b",
+                    "remote_torrent_id": "remote-1",
+                    "title": "movie.mkv",
+                }
+            ],
+        )
+    )
+    assert result["result"] == "FAILED"
+    with factory() as session:
+        candidate = session.get(CrossSeedCandidate, cand_id)
+        assert candidate is not None
+        assert candidate.status == "REJECTED"
+        assert candidate.reason == "取种失败：SITE_AUTH_FAILED：NexusPHP Cookie 无效或会话已失效"

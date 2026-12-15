@@ -312,7 +312,7 @@ class CrossSeedExecutionService:
                 candidate_id,
                 site_key,
                 "CROSS_SEED_SITE_UNAVAILABLE",
-                f"取种失败：{type(exc).__name__}",
+                f"取种失败：{_adapter_failure_text(exc)}",
             )
         content = getattr(payload, "content", None)
         if not content:
@@ -877,3 +877,18 @@ class CrossSeedExecutionService:
             "failed": failed,
             "outcomes": [item.as_view() for item in outcomes],
         }
+
+
+def _adapter_failure_text(exc: Exception) -> str:
+    """把站点适配器异常收敛成可展示的原因。
+
+    只带 ``SiteAdapterError`` 的稳定错误码与已脱敏消息（适配器保证消息里不含
+    站点响应原文与 announce URL），其它异常仍只暴露类型名，避免把第三方响应
+    带进 UI / 执行记录。
+    """
+
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        message = str(exc).strip().replace("\n", " ")[:120]
+        return f"{code}：{message}" if message else code
+    return type(exc).__name__

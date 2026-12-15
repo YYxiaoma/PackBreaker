@@ -4005,6 +4005,8 @@ export interface components {
       candidate_count: number;
       /** Failed Today */
       failed_today: number;
+      /** Last Scanned At */
+      last_scanned_at?: string | null;
       /** Run Count */
       run_count: number;
       /** Site Count */

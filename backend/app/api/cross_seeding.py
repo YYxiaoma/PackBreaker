@@ -37,6 +37,7 @@ def _service(request: Request) -> CrossSeedService:
 
 class CrossSeedSummaryResponse(BaseModel):
     source_count: int
+    last_scanned_at: datetime | None = None
     candidate_count: int
     success_today: int
     failed_today: int

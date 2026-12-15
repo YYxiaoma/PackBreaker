@@ -643,8 +643,10 @@ class CrossSeedService:
                 or 0
             )
             auto_approved = self._auto_approved(session)
+            last_scanned_at = session.scalar(select(func.max(CrossSeedSource.scanned_at)))
         return {
             "source_count": int(source_count),
+            "last_scanned_at": last_scanned_at,
             "candidate_count": int(candidate_count),
             "success_today": int(success),
             "failed_today": int(failed),

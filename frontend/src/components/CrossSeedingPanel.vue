@@ -61,6 +61,14 @@ const downloaderOptions = computed(() =>
 
 const downloaderCount = computed(() => downloaderOptions.value.length);
 
+/** 源种子上次被（重新）扫描入库的时间：不扫就不知道「列表新不新」。 */
+const lastScannedLabel = computed(() => {
+  const value = summary.value?.last_scanned_at;
+  if (!value) return '—';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString('zh-CN', { hour12: false });
+});
+
 function formatNumber(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)
     ? '—'
@@ -256,8 +264,8 @@ onMounted(async () => {
 
     <p class="run-line">
       <Settings2 :size="14" />
-      已扫描 {{ formatNumber(summary?.source_count) }} 组 · 正在监控 {{ downloaderCount }} 个下载器
-      · {{ panelSites.length }} 个站点，每
+      已扫描 {{ formatNumber(summary?.source_count) }} 组 · 最近扫描 {{ lastScannedLabel }} ·
+      正在监控 {{ downloaderCount }} 个下载器 · {{ panelSites.length }} 个站点，每
       {{ settings?.request_interval_seconds ?? '—' }} 秒自动刷新一次 · 缓存
       {{ settings?.cache_ttl_hours ?? '—' }} 小时
     </p>
