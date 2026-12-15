@@ -991,6 +991,31 @@ async def test_mteam_follows_allowlisted_download_redirect_without_forwarding_ap
 
 
 @pytest.mark.asyncio
+async def test_mteam_rejects_non_bencode_download_with_site_hint() -> None:
+    """下载地址偶发返回 JSON 错误：必须判 SITE_INVALID_RESPONSE 并带上站点提示。"""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/torrent/genDlToken":
+            return httpx2.Response(
+                200,
+                json={
+                    "code": "0",
+                    "data": "https://api.m-team.cc/api/rss/dlv2?tid=123&sign=opaque",
+                },
+            )
+        return httpx2.Response(200, content=b'{"message": "Too Many Requests", "status": 429}')
+
+    adapter = MTeamAdapter("synthetic", transport=httpx2.MockTransport(handler))
+
+    with pytest.raises(SiteAdapterError) as failure:
+        await adapter.fetch_torrent("123")
+
+    assert failure.value.code == "SITE_INVALID_RESPONSE"
+    assert "不是 bencode 内容" in str(failure.value)
+    assert "Too Many Requests" in str(failure.value)
+
+
+@pytest.mark.asyncio
 async def test_mteam_rejects_download_redirect_to_untrusted_host() -> None:
     requested_hosts: list[str] = []
 

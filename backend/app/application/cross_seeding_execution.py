@@ -307,6 +307,10 @@ class CrossSeedExecutionService:
         try:
             payload = await adapter.fetch_torrent(remote_id)
         except Exception as exc:  # noqa: BLE001 - 取种失败只影响该候选
+            # 站点明确说「这个种子没了/取不到 bencode」：把索引命中标成已删，
+            # 下次召回不会再把它当「该站已覆盖」，从而回退到关键词搜索。
+            if getattr(exc, "code", None) in {"SITE_NOT_FOUND", "SITE_INVALID_RESPONSE"}:
+                self._mark_index_deleted(source, site_key)
             return self._reject(
                 run_id,
                 candidate_id,
@@ -798,6 +802,21 @@ class CrossSeedExecutionService:
             torrent_hash=torrent_hash,
             verification_level=verification_level.value if verification_level else None,
         )
+
+    def _mark_index_deleted(self, source: dict[str, Any], site_key: str) -> None:
+        """取种确认站点已删种/取不到时，把这条索引命中标成 SITE_DELETED。"""
+
+        if self._hash_index is None:
+            return
+        source_hash = normalize_hash(source.get("torrent_hash"))
+        if not source_hash:
+            return
+        try:
+            self._hash_index.mark(source_hash, site_key, HashHitState.SITE_DELETED)
+        except Exception as exc:  # noqa: BLE001 - 标记失败不能改变本次拒绝结果
+            logger.warning(
+                "索引命中删种标记失败 site=%s error_type=%s", site_key, type(exc).__name__
+            )
 
     def _mark_index_invalid(self, source: dict[str, Any], site_key: str) -> None:
         """Piece 校验不符时把索引命中标成无效，7 天内不再为同一 hash 取种。"""

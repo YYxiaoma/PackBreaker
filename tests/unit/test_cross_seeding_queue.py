@@ -585,3 +585,41 @@ def test_source_denied_name_search_is_retried_in_next_batch(tmp_path: Path) -> N
     with factory() as session:
         row_k2_after = session.get(CrossSeedSource, "k2")
         assert row_k2_after is not None and row_k2_after.deferred_at is None
+
+
+def test_site_unavailable_run_defers_source_for_next_batch(tmp_path: Path) -> None:
+    """站点取种失败属于环境问题：源要登记补跑，下一批即使只跑新增也会重试。"""
+
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    _wire(
+        service,
+        matching=_FakeMatching(_plan()),
+        execution=_FakeExecution(
+            factory, result="FAILED", error_code="CROSS_SEED_SITE_UNAVAILABLE"
+        ),
+    )
+    asyncio.run(service.scan_sources())
+    task = service.create_task(_task_payload(only_new_since_last_run=True))
+    first = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+    assert service.get_batch(first)["status"] == "COMPLETED"
+
+    with factory() as session:
+        row = session.get(CrossSeedSource, "k1")
+        assert row is not None and row.deferred_at is not None
+
+    second, _ = service._create_batch(  # noqa: SLF001
+        task=service.get_task(task["id"]),
+        trigger_label="第二轮",
+        trigger_kind="MANUAL",
+        idempotency_key="test-failed-site-second",
+        window_start=None,
+        window_end=None,
+    )
+    asyncio.run(driver.run_once())
+    batch = service.get_batch(second)
+    assert [run["source_key"] for run in batch["runs"]] == ["k1"]

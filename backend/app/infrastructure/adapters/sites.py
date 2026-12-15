@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
@@ -395,6 +396,25 @@ class SiteAdapterFactory:
         raise ValueError("暂不支持该站点类型")
 
 
+def _mteam_error_hint(content: bytes) -> str:
+    """从非 bencode 的下载响应里提炼一句可展示提示（只认 JSON 的 message/msg/error）。"""
+
+    if not content.startswith(b"{"):
+        return ""
+    try:
+        parsed = json.loads(content[:2048].decode("utf-8", "replace"))
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(parsed, Mapping):
+        return ""
+    for key in ("message", "msg", "error"):
+        value = parsed.get(key)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())[:80]
+            return f"（站点返回：{text}）"
+    return ""
+
+
 class MTeamAdapter:
     """M-Team 官方 API 的只读适配器边界；不持久化 API Key 或下载 URL。"""
 
@@ -591,6 +611,13 @@ class MTeamAdapter:
             raise SiteAdapterError("SITE_INVALID_RESPONSE", "M-Team 下载令牌响应格式无效")
         download_url = self._validate_download_url(token_data)
         content = await self._download_bounded(download_url)
+        if not content.startswith(b"d"):
+            # 下载地址偶发返回 JSON 错误页（限流/登录失效/风控）。不校验的话会
+            # 被当成 torrent 继续往下传，最终只报一个没头没尾的解析失败。
+            raise SiteAdapterError(
+                "SITE_INVALID_RESPONSE",
+                f"M-Team torrent 下载响应不是 bencode 内容{_mteam_error_hint(content)}",
+            )
         return TorrentPayload(_MTEAM_SITE_ID, normalized_id, content)
 
     async def _post_api(

@@ -18,6 +18,7 @@ from backend.app.application.cross_seeding_execution import (
 )
 from backend.app.application.sites import EnabledSiteAdapter
 from backend.app.domain.cross_seeding import CrossSeedCandidateStatus, CrossSeedRunResult
+from backend.app.domain.cross_seeding_index import HashHitState
 from backend.app.domain.operation import OperationStatus
 from backend.app.domain.site_adapter import SiteAdapter, TorrentPayload
 from backend.app.infrastructure.adapters.downloaders import (
@@ -167,7 +168,7 @@ class _FakeDownloaderService:
 
 
 def _store(
-    tmp_path: Path, *, source_content: bytes, torrent: bytes
+    tmp_path: Path, *, source_content: bytes, torrent: bytes, hash_index: Any = None
 ) -> tuple[
     CrossSeedExecutionService,
     _FakeDownloaderAdapter,
@@ -193,6 +194,7 @@ def _store(
         downloader_service,
         site_provider,
         sample_pieces=0,
+        hash_index=hash_index,
     )
 
     now = utc_now()
@@ -470,3 +472,76 @@ def test_torrent_fetch_failure_surfaces_adapter_code_and_message(tmp_path: Path)
         assert candidate is not None
         assert candidate.status == "REJECTED"
         assert candidate.reason == "取种失败：SITE_AUTH_FAILED：NexusPHP Cookie 无效或会话已失效"
+
+
+class _RecordingHashIndex:
+    def __init__(self) -> None:
+        self.marks: list[tuple[str, str, Any]] = []
+
+    def mark(self, source_hash: str, site_key: str, state: Any) -> int:
+        self.marks.append((source_hash, site_key, state))
+        return 1
+
+
+def test_torrent_gone_from_site_marks_index_hit_deleted(tmp_path: Path) -> None:
+    """索引里的 remote id 已被站点删种：标成 SITE_DELETED，下一批不再把它当命中。"""
+
+    content = b"abcdefgh"
+    torrent = _single_file_torrent("movie.mkv", content)
+    index = _RecordingHashIndex()
+    service, _downloader, provider, factory, run_id, cand_id, source = _store(
+        tmp_path, source_content=content, torrent=torrent, hash_index=index
+    )
+    source = {**source, "torrent_hash": "a" * 40}
+    provider.adapter.error = SiteAdapterError(
+        "SITE_INVALID_RESPONSE", "NexusPHP 详情页缺少 torrent 下载链接"
+    )
+    asyncio.run(
+        service.execute_candidates(
+            run_id=run_id,
+            source=source,
+            candidates=[
+                {
+                    "id": cand_id,
+                    "site_key": "site-b",
+                    "remote_torrent_id": "remote-1",
+                    "title": "movie.mkv",
+                }
+            ],
+        )
+    )
+    assert index.marks == [("a" * 40, "site-b", HashHitState.SITE_DELETED)]
+    with factory() as session:
+        candidate = session.get(CrossSeedCandidate, cand_id)
+        assert candidate is not None
+        assert candidate.reason == (
+            "取种失败：SITE_INVALID_RESPONSE：NexusPHP 详情页缺少 torrent 下载链接"
+        )
+
+
+def test_torrent_timeout_does_not_mark_index_deleted(tmp_path: Path) -> None:
+    """超时只是暂时连不上，不能把索引命中当成已删种。"""
+
+    content = b"abcdefgh"
+    torrent = _single_file_torrent("movie.mkv", content)
+    index = _RecordingHashIndex()
+    service, _downloader, provider, _factory, run_id, cand_id, source = _store(
+        tmp_path, source_content=content, torrent=torrent, hash_index=index
+    )
+    source = {**source, "torrent_hash": "b" * 40}
+    provider.adapter.error = SiteAdapterError("SITE_TIMEOUT", "NexusPHP 站点请求超时")
+    asyncio.run(
+        service.execute_candidates(
+            run_id=run_id,
+            source=source,
+            candidates=[
+                {
+                    "id": cand_id,
+                    "site_key": "site-b",
+                    "remote_torrent_id": "remote-1",
+                    "title": "movie.mkv",
+                }
+            ],
+        )
+    )
+    assert index.marks == []

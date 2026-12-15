@@ -1861,7 +1861,7 @@ class CrossSeedService:
                 row.deferred_at = None
                 session.commit()
 
-    def _mark_deferred_if_denied(
+    def _mark_deferred_if_unresolved(
         self,
         run_id: str,
         source_key: str,
@@ -1869,14 +1869,17 @@ class CrossSeedService:
         allow_name_search: bool,
         task: dict[str, Any] | None,
     ) -> None:
-        """名称召回被预算拒绝且无候选时登记补跑；预算本来就是 0 的任务不登记，
-        否则每批都会把这批源重新派发一遍（只走索引），白白占派发名额。"""
+        """把「这次没真正评估掉」的源登记为下一批补跑。
 
-        if allow_name_search:
-            return
+        两类：
+        - 名称召回被批次预算拒掉且无候选。预算本来就是 0 的任务不登记，否则每批
+          都会把这些源按「仅索引」重派一遍，白白占派发名额；
+        - 运行因站点不可用失败（取种超时、索引命中失效/已删种等）。这是环境问题
+          不是源本身的问题，下一批应当重试，而不是被「只跑新增」永久跳过。
+        """
+
         budget = int((task or {}).get("max_name_search_per_run") or 0)
-        if budget <= 0:
-            return
+        denied_name = (not allow_name_search) and budget > 0
         now = utc_now()
         with self._session_factory() as session:
             begin_immediate_write(session)
@@ -1884,11 +1887,16 @@ class CrossSeedService:
             row = session.get(CrossSeedSource, source_key)
             if run is None or row is None:
                 return
-            if (
-                run.result == CrossSeedRunResult.SKIPPED.value
+            no_candidate_denied = (
+                denied_name
+                and run.result == CrossSeedRunResult.SKIPPED.value
                 and run.error_code == "CROSS_SEED_NO_CANDIDATE"
-                and row.deferred_at is None
-            ):
+            )
+            site_unavailable = (
+                run.result == CrossSeedRunResult.FAILED.value
+                and run.error_code == "CROSS_SEED_SITE_UNAVAILABLE"
+            )
+            if row.deferred_at is None and (no_candidate_denied or site_unavailable):
                 row.deferred_at = now
                 session.commit()
 
@@ -2796,7 +2804,7 @@ class CrossSeedService:
                 run_id, "CROSS_SEED_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"
             )
         self._record_source_states(run_id, context["source_key"], source)
-        self._mark_deferred_if_denied(
+        self._mark_deferred_if_unresolved(
             run_id,
             context["source_key"],
             allow_name_search=bool(context["allow_name_search"]),

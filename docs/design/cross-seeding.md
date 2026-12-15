@@ -104,11 +104,19 @@
     的子运行 `allow_name_search=False`，只走已知映射 + pieces-hash 索引，不搜站。
 - **索引优先**：索引层（IYUU 批量接口）一批 200 hash，7000 个做种约 36 次请求即可
   覆盖全库；绝大多数源只走一次批量查询，不触发关键词搜索。
-- **名称召回被拒的源会补跑**：`allow_name_search=False` 的子运行若无候选
-  （`CROSS_SEED_NO_CANDIDATE`），且任务 `max_name_search_per_run > 0`（说明是被预算
-  拒掉而不是本来就不要名称召回），会在 `cross_seed_source.deferred_at` 打标；下一批
-  即使开着「只跑新增」也会把它重新纳入（不受 `NOT_NEW` 限制），拿到名称召回名额即清除
-  标记。预算为 0 的任务不登记，避免每批都把这些源按「仅索引」重派一遍。
+- **没真正评估掉的源会补跑**：以下两类运行收尾时会在 `cross_seed_source.deferred_at`
+  打标，下一批即使开着「只跑新增」也会把它重新纳入（不受 `NOT_NEW` 限制），拿到名称
+  召回名额即清除标记：
+  - 名称召回被批次预算拒掉且无候选（`allow_name_search=False` + `CROSS_SEED_NO_CANDIDATE`，
+    且任务 `max_name_search_per_run > 0`；预算本来就是 0 的任务不登记，避免每批都把这些
+    源按「仅索引」重派一遍）；
+  - 运行因站点不可用失败（`CROSS_SEED_SITE_UNAVAILABLE`）：取种超时、索引命中指向的
+    种子已被站点删除等，属于环境问题而非源本身的问题。
+- **索引陈旧命中会失效并回退关键词搜索**：执行前取种时站点若返回 `SITE_NOT_FOUND` /
+  `SITE_INVALID_RESPONSE`（详情页无下载链接、响应不是 bencode），把
+  `cross_seed_hash_hit` 里这条命中标成 `SITE_DELETED`（沿用已有 TTL）。下一批该站不再被
+  索引「覆盖」，`_skip_keyword_on_hit` 不再跳过它，自动回退到关键词召回。取种超时
+  （`SITE_TIMEOUT`）不标失效，只靠上面的补跑标记重试。
 - **通知**：任务 `notify` 打开且批次非试运行、结果为 `SUCCESS` / `EXISTS` / `FAILED`
   时，投递产品事件 `CROSS_SEED_BATCH_RESULT`（标题「跨站辅种批次结束」，正文带任务名）；
   `SKIPPED` 与试运行不打扰。
@@ -144,6 +152,8 @@
 执行前取种失败（候选没有 info_hash、需要现场取种验证）时，拒绝原因带站点适配器的
 稳定错误码与脱敏消息，例如 `取种失败：SITE_AUTH_FAILED：NexusPHP Cookie 无效或会话已失效`，
 而不是只剩异常类名；非 `SiteAdapterError` 的异常仍只暴露类型名，避免把第三方响应原文带进 UI。
+M-Team 的下载地址偶发返回 JSON 错误页（限流/登录失效），适配器校验响应必须以 bencode
+字典开头，否则判 `SITE_INVALID_RESPONSE` 并把 JSON 里的 `message` 摘要带出（限长 80 字）。
 
 ## 3. 统一验证门
 
