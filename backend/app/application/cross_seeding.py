@@ -50,6 +50,7 @@ from backend.app.domain.cross_seeding import (
     scan_schedule_windows,
     validate_schedule,
 )
+from backend.app.domain.notification import NotificationEventType
 from backend.app.infrastructure.persistence.database import begin_immediate_write
 from backend.app.infrastructure.persistence.models import (
     CrossSeedBatch,
@@ -559,11 +560,14 @@ class CrossSeedService:
         timezone: str = "Asia/Shanghai",
         hash_index: Any | None = None,
         dispatch_limit: int = _DEFAULT_DISPATCH_LIMIT,
+        notification_service: Any | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._timezone = timezone
         self._downloader_service = downloader_service
         self._hash_index = hash_index
+        # 通知是可选的旁路能力：未装配（测试、单测）时直接跳过，不影响主流程。
+        self._notifications = notification_service
         self._dispatch_limit = max(1, int(dispatch_limit))
         self._scanner = (
             CrossSeedSourceScanner(downloader_service, max_export=max_export)
@@ -1585,12 +1589,15 @@ class CrossSeedService:
 
         keys = [str(item["source_key"]) for item in outcome.items if item.get("source_key")]
         first_seen: dict[str, datetime] = {}
+        deferred: set[str] = set()
         with self._session_factory() as session:
             if keys:
                 for source_row in session.scalars(
                     select(CrossSeedSource).where(CrossSeedSource.source_key.in_(keys))
                 ).all():
                     first_seen[source_row.source_key] = source_row.first_seen_at
+                    if source_row.deferred_at is not None:
+                        deferred.add(source_row.source_key)
         # 首次批次必须全量：没有「上次成功批次」就没有增量基线。
         last_success = (
             self._last_completed_batch_at(str(task["id"]), exclude=batch_id)
@@ -1609,7 +1616,13 @@ class CrossSeedService:
             reason = CrossSeedBatchItemReason.NONE.value
             detail: str | None = None
             seen_at = first_seen.get(key)
-            if last_success is not None and seen_at is not None and seen_at <= last_success:
+            # 上次因名称召回预算被拒、还没真正评估过的源，不受「只跑新增」限制。
+            if (
+                last_success is not None
+                and seen_at is not None
+                and seen_at <= last_success
+                and key not in deferred
+            ):
                 state = CrossSeedBatchItemState.SKIPPED.value
                 reason = CrossSeedBatchItemReason.NOT_NEW.value
                 detail = "上次成功批次之前已入库"
@@ -1809,6 +1822,7 @@ class CrossSeedService:
             allow_name = name_used < max_name
             if allow_name:
                 name_used += 1
+                self._clear_deferral(item.source_key)
             run_id, _, _ = self._persist_run(
                 plan=None,
                 task=task,
@@ -1834,6 +1848,47 @@ class CrossSeedService:
             self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
             return True
         return True
+
+    def _clear_deferral(self, source_key: str) -> None:
+        """给了名称召回机会就清掉补跑标记：这次无论结果如何都已真正评估过。"""
+
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedSource, source_key)
+            if row is not None and row.deferred_at is not None:
+                row.deferred_at = None
+                session.commit()
+
+    def _mark_deferred_if_denied(
+        self,
+        run_id: str,
+        source_key: str,
+        *,
+        allow_name_search: bool,
+        task: dict[str, Any] | None,
+    ) -> None:
+        """名称召回被预算拒绝且无候选时登记补跑；预算本来就是 0 的任务不登记，
+        否则每批都会把这批源重新派发一遍（只走索引），白白占派发名额。"""
+
+        if allow_name_search:
+            return
+        budget = int((task or {}).get("max_name_search_per_run") or 0)
+        if budget <= 0:
+            return
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            run = session.get(CrossSeedRun, run_id)
+            row = session.get(CrossSeedSource, source_key)
+            if run is None or row is None:
+                return
+            if (
+                run.result == CrossSeedRunResult.SKIPPED.value
+                and run.error_code == "CROSS_SEED_NO_CANDIDATE"
+                and row.deferred_at is None
+            ):
+                row.deferred_at = now
+                session.commit()
 
     def _fully_seeded(self, source_key: str, sites: list[str]) -> bool:
         """该源在每个目标站点都已辅种成功（ADDED/EXISTS）时返回 True。"""
@@ -2087,6 +2142,8 @@ class CrossSeedService:
         执行就会让用户正在编辑的 `If-Match` 失效。
         """
 
+        notify_name: str | None = None
+        notify_result: str | None = None
         with self._session_factory() as session:
             begin_immediate_write(session)
             batch = session.get(CrossSeedBatch, batch_id)
@@ -2096,8 +2153,37 @@ class CrossSeedService:
             if task is None:
                 return
             task.last_result = batch.result
+            # 成功/已存在/失败才通知；「跳过」「试运行」属于无实质动作，不打扰用户。
+            if (
+                task.notify
+                and not batch.dry_run
+                and batch.result
+                in (
+                    CrossSeedRunResult.SUCCESS.value,
+                    CrossSeedRunResult.EXISTS.value,
+                    CrossSeedRunResult.FAILED.value,
+                )
+            ):
+                notify_name = task.name
+                notify_result = batch.result
             session.commit()
         self._prune_batch_items(batch_id)
+        if notify_name is not None and notify_result is not None:
+            self._notify_batch_result(notify_name, notify_result)
+
+    def _notify_batch_result(self, task_name: str, result: str) -> None:
+        """把批次结果投进通知外发队列；通知失败不能影响批次收尾。"""
+
+        if self._notifications is None:
+            return
+        try:
+            self._notifications.record_product_event(
+                NotificationEventType.CROSS_SEED_BATCH_RESULT,
+                subject_id=task_name,
+                detail=None,
+            )
+        except Exception:  # noqa: BLE001 - 通知是可选旁路
+            logger.warning("辅种批次通知投递失败 task=%s result=%s", task_name, result)
 
     def _prune_batch_items(self, batch_id: str) -> None:
         """每个任务只保留最近 N 个批次的明细，避免跨站辅种自己的元数据先撑爆库。"""
@@ -2708,6 +2794,12 @@ class CrossSeedService:
                 run_id, "CROSS_SEED_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"
             )
         self._record_source_states(run_id, context["source_key"], source)
+        self._mark_deferred_if_denied(
+            run_id,
+            context["source_key"],
+            allow_name_search=bool(context["allow_name_search"]),
+            task=task,
+        )
         self._settle_batch_item(run_id)
         return result
 

@@ -86,6 +86,7 @@ function windowText(run: CrossSeedRunDetail): string {
     :model-value="visible"
     title="执行详情"
     size="52%"
+    append-to-body
     @update:model-value="emit('update:visible', $event)"
   >
     <div v-loading="loading" class="detail">

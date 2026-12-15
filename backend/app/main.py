@@ -426,6 +426,7 @@ def create_app(
             sample_pieces=resolved_settings.unpack_verify_sample_pieces,
             timezone=resolved_settings.timezone,
             hash_index=hash_index_service,
+            notification_service=notification_service,
         )
         unpack_template_service = UnpackTemplateService(
             resolved_runtime.session_factory,

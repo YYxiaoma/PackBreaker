@@ -104,6 +104,14 @@
     的子运行 `allow_name_search=False`，只走已知映射 + pieces-hash 索引，不搜站。
 - **索引优先**：索引层（IYUU 批量接口）一批 200 hash，7000 个做种约 36 次请求即可
   覆盖全库；绝大多数源只走一次批量查询，不触发关键词搜索。
+- **名称召回被拒的源会补跑**：`allow_name_search=False` 的子运行若无候选
+  （`CROSS_SEED_NO_CANDIDATE`），且任务 `max_name_search_per_run > 0`（说明是被预算
+  拒掉而不是本来就不要名称召回），会在 `cross_seed_source.deferred_at` 打标；下一批
+  即使开着「只跑新增」也会把它重新纳入（不受 `NOT_NEW` 限制），拿到名称召回名额即清除
+  标记。预算为 0 的任务不登记，避免每批都把这些源按「仅索引」重派一遍。
+- **通知**：任务 `notify` 打开且批次非试运行、结果为 `SUCCESS` / `EXISTS` / `FAILED`
+  时，投递产品事件 `CROSS_SEED_BATCH_RESULT`（标题「跨站辅种批次结束」，正文带任务名）；
+  `SKIPPED` 与试运行不打扰。
 
 ## 2. 三层召回
 

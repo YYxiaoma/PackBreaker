@@ -173,14 +173,15 @@
 
 ```python
 @dataclass(frozen=True, slots=True)
-class SourceFilter:            # 全部字段有默认值
+class SourceFilter:  # 全部字段有默认值
     ...
 
     @classmethod
-    def from_payload(cls, payload: dict) -> "SourceFilter": ...   # 归一 + 校验，非法抛领域错误
+    def from_payload(cls, payload: dict) -> "SourceFilter": ...  # 归一 + 校验，非法抛领域错误
+
 
 def match_l0(f: SourceFilter, torrent: DownloaderTorrent) -> FilterVerdict: ...  # 解析前
-def match_l1(f: SourceFilter, source: dict) -> FilterVerdict: ...                # 解析后（file_count）
+def match_l1(f: SourceFilter, source: dict) -> FilterVerdict: ...  # 解析后（file_count）
 ```
 
 `FilterVerdict` = `(matched: bool, reason: str, field: str)`，纯函数、零 IO、好测。

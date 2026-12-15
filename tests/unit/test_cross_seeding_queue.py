@@ -116,10 +116,14 @@ class _FakeExecution:
         *,
         fail_run_ids: set[str] | None = None,
         fail_all: bool = False,
+        result: str = "SUCCESS",
+        error_code: str | None = None,
     ) -> None:
         self._factory = factory
         self._fail = fail_run_ids or set()
         self._fail_all = fail_all
+        self._result = result
+        self._error_code = error_code
         self.calls: list[dict[str, Any]] = []
 
     async def execute_candidates(
@@ -138,9 +142,11 @@ class _FakeExecution:
             run = session.get(CrossSeedRun, run_id)
             assert run is not None
             run.status = "COMPLETED"
-            run.result = "SUCCESS"
+            run.result = self._result
+            run.error_code = self._error_code
+            run.finished_at = datetime.now(UTC)
             session.commit()
-        return {"run_id": run_id, "result": "SUCCESS"}
+        return {"run_id": run_id, "result": self._result}
 
 
 def _plan() -> dict[str, Any]:
@@ -478,3 +484,104 @@ def test_batch_items_record_not_new_sources_after_first_success(tmp_path: Path) 
     batch = service.get_batch(second)
     assert [run["source_key"] for run in batch["runs"]] == ["k3"]
     assert batch["skip_reasons"]["NOT_NEW"] >= 1
+
+
+class _NotifySink:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, str | None]] = []
+
+    def record_product_event(
+        self,
+        event_type: Any,
+        *,
+        subject_id: str,
+        detail: str | None = None,
+        occurred_at: Any = None,
+    ) -> int:
+        _ = occurred_at
+        self.events.append((str(getattr(event_type, "value", event_type)), subject_id, detail))
+        return 1
+
+
+def test_batch_result_publishes_product_notification(tmp_path: Path) -> None:
+    factory = _factory(tmp_path)
+    sink = _NotifySink()
+    service = CrossSeedService(factory, notification_service=sink)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    _wire(service, matching=_FakeMatching(_plan()), execution=_FakeExecution(factory))
+    asyncio.run(service.scan_sources())
+    task = service.create_task(_task_payload(name="电影A通知", notify=True))
+    asyncio.run(service.run_task_now(task["id"]))
+
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+
+    assert sink.events == [("CROSS_SEED_BATCH_RESULT", "电影A通知", None)]
+
+
+def test_dry_run_and_notify_off_do_not_publish_notification(tmp_path: Path) -> None:
+    factory = _factory(tmp_path)
+    sink = _NotifySink()
+    service = CrossSeedService(factory, notification_service=sink)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    _wire(service, matching=_FakeMatching(_plan()), execution=_FakeExecution(factory))
+    asyncio.run(service.scan_sources())
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+
+    dry_task = service.create_task(_task_payload(name="试运行任务", dry_run=True))
+    asyncio.run(service.run_task_now(dry_task["id"]))
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+
+    quiet_task = service.create_task(_task_payload(name="静音任务", notify=False))
+    asyncio.run(service.run_task_now(quiet_task["id"]))
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+
+    assert sink.events == []
+
+
+def test_source_denied_name_search_is_retried_in_next_batch(tmp_path: Path) -> None:
+    """名称召回被预算拒绝且无候选的源，下一批要重新捡起，不被「只跑新增」吞掉。"""
+
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100), _source("k2", "电影B", 200)]))
+    matching = _FakeMatching(_plan())
+    execution = _FakeExecution(factory, result="SKIPPED", error_code="CROSS_SEED_NO_CANDIDATE")
+    _wire(service, matching=matching, execution=execution)
+    asyncio.run(service.scan_sources())
+    task = service.create_task(
+        _task_payload(only_new_since_last_run=True, max_name_search_per_run=1)
+    )
+    first = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+    assert service.get_batch(first)["status"] == "COMPLETED"
+
+    # k1 拿到名称召回机会（allow=True），k2 被拒且无候选 → k2 应被标记补跑
+    with factory() as session:
+        row_k1 = session.get(CrossSeedSource, "k1")
+        row_k2 = session.get(CrossSeedSource, "k2")
+        assert row_k1 is not None and row_k1.deferred_at is None
+        assert row_k2 is not None and row_k2.deferred_at is not None
+
+    second, _ = service._create_batch(  # noqa: SLF001
+        task=service.get_task(task["id"]),
+        trigger_label="第二轮",
+        trigger_kind="MANUAL",
+        idempotency_key="test-deferred-second",
+        window_start=None,
+        window_end=None,
+    )
+    asyncio.run(driver.run_once())
+    batch = service.get_batch(second)
+    # 只跑新增模式：k1 记 NOT_NEW，k2 因补跑标记被重新派发并拿到名称召回名额
+    assert [run["source_key"] for run in batch["runs"]] == ["k2"]
+    assert batch["skip_reasons"]["NOT_NEW"] == 1
+    assert batch["runs"][0]["allow_name_search"] is True
+    with factory() as session:
+        row_k2_after = session.get(CrossSeedSource, "k2")
+        assert row_k2_after is not None and row_k2_after.deferred_at is None

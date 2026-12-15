@@ -2459,6 +2459,9 @@ class CrossSeedSource(Base):
     # 首次入库时间：增量任务的基线。「上次成功批次之后新出现的源」靠它判断，
     # 重扫必须保留原值，否则每轮都会把全库当成「新增」。
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    # 非空表示上次派发没拿到名称召回预算（allow_name_search=False）且无候选：
+    # 这类源在「只跑新增」模式下也要在下一批被重新捡起，否则永远错过辅种。
+    deferred_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     fingerprint: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     scanned_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)

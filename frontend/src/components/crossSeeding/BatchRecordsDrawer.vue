@@ -395,9 +395,10 @@ watch(resultFilter, () => {
         </template>
       </div>
     </el-drawer>
-
-    <RunDetailDrawer v-model:visible="runVisible" :run-id="runId" />
   </el-drawer>
+
+  <!-- 必须挂在最外层：嵌套在抽屉里会被父抽屉的层级/裁切吃掉 -->
+  <RunDetailDrawer v-model:visible="runVisible" :run-id="runId" />
 </template>
 
 <style scoped>
