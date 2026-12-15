@@ -1,5 +1,7 @@
 import json
 from base64 import b64encode
+from collections.abc import Callable
+from pathlib import Path as FilePath
 
 import httpx2
 import pytest
@@ -1017,3 +1019,91 @@ async def test_transmission_list_torrents_reads_uploaded_bytes(field: str) -> No
         "https://public.example.invalid/announce",
         "https://tracker.hdtime.org/announce",
     )
+
+
+def _transmission_41_torrent_path_handler(
+    path: str,
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    calls: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "synthetic-session":
+            return httpx2.Response(409, headers={"X-Transmission-Session-Id": "synthetic-session"})
+        body = json.loads(request.content.decode())
+        calls.append(body["method"])
+        assert body["method"] == "torrent_get"
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "result": {
+                    "torrents": [
+                        {
+                            "hashString": "0" * 40,
+                            "torrent_file": path,
+                        }
+                    ]
+                },
+                "id": 1,
+            },
+        )
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_transmission_41_export_reads_torrent_from_local_mirror(tmp_path: FilePath) -> None:
+    torrent_dir = FilePath(tmp_path) / "torrents"
+    torrent_dir.mkdir()
+    payload = b"d8:announce3:url4:infod4:name4:testee"
+    (torrent_dir / ("a" * 40 + ".torrent")).write_bytes(payload)
+
+    adapter = TransmissionAdapter(
+        "http://tr.invalid:9091/transmission/rpc",
+        DownloaderCredential(username="rpc", password="synthetic-password"),
+        transport=httpx2.MockTransport(
+            _transmission_41_torrent_path_handler("/config/torrents/" + "a" * 40 + ".torrent")
+        ),
+        torrent_dir=torrent_dir,
+    )
+
+    assert await adapter.export_torrent("a" * 40) == payload
+
+
+@pytest.mark.asyncio
+async def test_transmission_41_export_without_local_mirror_stays_unsupported() -> None:
+    adapter = TransmissionAdapter(
+        "http://tr.invalid:9091/transmission/rpc",
+        DownloaderCredential(username="rpc", password="synthetic-password"),
+        transport=httpx2.MockTransport(
+            _transmission_41_torrent_path_handler("/config/torrents/" + "b" * 40 + ".torrent")
+        ),
+    )
+
+    with pytest.raises(DownloaderAdapterError) as failure:
+        await adapter.export_torrent("b" * 40)
+
+    assert failure.value.code == "DOWNLOADER_EXPORT_UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_transmission_41_export_ignores_symlinked_torrent_file(tmp_path: FilePath) -> None:
+    torrent_dir = FilePath(tmp_path) / "torrents"
+    torrent_dir.mkdir()
+    outside = FilePath(tmp_path) / "outside.torrent"
+    outside.write_bytes(b"d8:announce3:url4:infod4:name4:testee")
+    (torrent_dir / ("c" * 40 + ".torrent")).symlink_to(outside)
+
+    adapter = TransmissionAdapter(
+        "http://tr.invalid:9091/transmission/rpc",
+        DownloaderCredential(username="rpc", password="synthetic-password"),
+        transport=httpx2.MockTransport(
+            _transmission_41_torrent_path_handler("/config/torrents/" + "c" * 40 + ".torrent")
+        ),
+        torrent_dir=torrent_dir,
+    )
+
+    with pytest.raises(DownloaderAdapterError) as failure:
+        await adapter.export_torrent("c" * 40)
+
+    assert failure.value.code == "DOWNLOADER_EXPORT_UNSUPPORTED"

@@ -26,6 +26,10 @@ class AppSettings(BaseSettings):
     # 额外挂载数据卷，也不会再因为 PUID 与镜像内 /data 属主不一致而写不进去。
     torrent_store_dir: Path | None = None
     unpack_template_mapping_root: Path | None = None
+    # Transmission 4.1 起 torrent-get 只返回容器内 .torrent 路径、不再返回内容。
+    # 这里配置宿主侧可读的 <transmission-config>/torrents 目录（挂载或镜像），
+    # 适配器就能按 hash 回读种子文件，恢复 pieces-hash 召回层。
+    transmission_torrent_dir: Path | None = None
     # 镜像内置官方模板目录；可由 PACKBREAKER_OFFICIAL_TEMPLATE_DIR 覆盖。
     official_template_dir: Path = _REPO_ROOT / "resources" / "official_templates"
     # 随镜像发布的升级日志（关于页展示）；可由 PACKBREAKER_RELEASE_NOTES_PATH 覆盖。
@@ -87,6 +91,24 @@ class AppSettings(BaseSettings):
     unpack_seeding_batch_size: int = Field(default=5, ge=1, le=100)
     movie_dedup_driver_interval_seconds: float = Field(default=2.0, ge=0.5, le=3600.0)
     movie_dedup_driver_job_limit: int = Field(default=4, ge=1, le=64)
+    # 跨站辅种：执行走后台队列，driver 串行推进；stale 超时后未收尾的运行
+    # 会被重新认领（候选级 journal + infohash 查重保证不重复 ADD）。
+    cross_seed_driver_interval_seconds: float = Field(default=5.0, ge=0.5, le=3600.0)
+    cross_seed_driver_run_limit: int = Field(default=2, ge=1, le=32)
+    cross_seed_driver_stale_seconds: int = Field(default=600, ge=60, le=86400)
+    cross_seed_schedule_limit: int = Field(default=10, ge=1, le=100)
+    cross_seed_scan_limit: int = Field(default=1, ge=1, le=8)
+    # 停机后每个 tick 全局最多补跑几条运行：重启瞬间多个任务同时到点时，
+    # 避免对站点发起一波集中召回。剩余窗口下个 tick 继续。
+    cross_seed_catch_up_limit: int = Field(default=4, ge=1, le=64)
+    # pieces-hash 索引层：默认关闭。开启后需要配置 IYUU token；出站只发 hash，
+    # 不发种子名或文件列表。
+    cross_seed_index_enabled: bool = False
+    cross_seed_iyuu_token: SecretStr | None = None
+    cross_seed_iyuu_base_url: str = "https://2025.iyuu.cn"
+    cross_seed_iyuu_batch_size: int = Field(default=200, ge=1, le=200)
+    # IYUU 的 sid → 本地站点 key；留空时按 sid 小写直接匹配站点 key。
+    cross_seed_iyuu_sid_map: str = ""
     movie_dedup_scan_batch_size: int = Field(default=250, ge=1, le=5000)
     movie_dedup_match_batch_size: int = Field(default=100, ge=1, le=1000)
     movie_dedup_verify_batch_size: int = Field(default=1, ge=1, le=16)
@@ -124,6 +146,7 @@ class AppSettings(BaseSettings):
         "frontend_dir",
         "torrent_store_dir",
         "unpack_template_mapping_root",
+        "transmission_torrent_dir",
     )
     @classmethod
     def require_absolute_optional_path(cls, value: Path | None) -> Path | None:

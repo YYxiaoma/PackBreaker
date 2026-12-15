@@ -3,6 +3,7 @@ import AIAgentManagement from './AIAgentManagement.vue';
 import BackupManagement from './BackupManagement.vue';
 import CookieCloudManagement from './CookieCloudManagement.vue';
 import DownloaderManagement from './DownloaderManagement.vue';
+import IyuuSettingManagement from './IyuuSettingManagement.vue';
 import NotificationManagement from './NotificationManagement.vue';
 import OperationalLogs from './OperationalLogs.vue';
 import SiteManagement from './SiteManagement.vue';
@@ -17,6 +18,7 @@ defineProps<{ page: Route }>();
     <CookieCloudManagement v-if="page === '配置中心/CookieCloud配置'" />
     <SiteManagement v-else-if="page === '配置中心/站点配置'" />
     <DownloaderManagement v-else-if="page === '配置中心/下载器配置'" />
+    <IyuuSettingManagement v-else-if="page === '配置中心/IYUU配置'" />
 
     <NotificationManagement v-else-if="page === '系统管理/通知配置'" />
     <OperationalLogs v-else-if="page === '系统管理/日志浏览'" />

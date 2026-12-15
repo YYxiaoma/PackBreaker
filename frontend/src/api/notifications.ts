@@ -9,7 +9,8 @@ export type NotificationEventType =
   | 'DOWNLOADER_CREATED'
   | 'SITE_CREATED'
   | 'VERSION_UPDATE_AVAILABLE'
-  | 'SITE_RELIABILITY';
+  | 'SITE_RELIABILITY'
+  | 'CROSS_SEED_BATCH_RESULT';
 
 export interface NotificationChannel {
   id: string;

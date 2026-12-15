@@ -104,6 +104,22 @@ class RousiProCandidateAdapter:
             raise SiteAdapterError("SITE_INVALID_RESPONSE", "Rousi Pro 认证响应缺少数据结构")
         return SiteConnectionResult("rousi_pro")
 
+    def _read_only_headers(self, path: str) -> dict[str, str]:
+        if path == _READ_ONLY_AUTH_PATH:
+            return {"api-token": self._api_key, "Accept": "application/json"}
+        if path in {_PROFILE_PATH, _SEEDING_REWARD_PATH}:
+            return {
+                "Authorization": _bearer_auth(self._api_key),
+                "Accept": "application/json",
+            }
+        headers = {"Accept": "application/json"}
+        if path == _SEARCH_PATH and self._download_cookie is not None:
+            # 站点现在要求 Web 会话才能浏览搜索结果。Cookie 下仍返回公开的
+            # {items, limit, offset, total} 契约；绝不能用 api-token 代替，
+            # 那条认证路由返回未过滤的种子列表且响应结构不同。
+            headers["Cookie"] = self._download_cookie
+        return headers
+
     async def _read_only_json(
         self,
         path: str,
@@ -112,12 +128,12 @@ class RousiProCandidateAdapter:
         params: Mapping[str, str] | None = None,
     ) -> dict[str, object]:
         # A strict path allowlist prevents accidentally attaching API keys to
-        # unreviewed endpoints. Crucially, /api/v1/torrents is a public search
-        # route with a DIFFERENT response contract when an api-token header
-        # is included: authenticated requests return a broad unfiltered list.
-        # Only the authentication probe uses the api-token header. Profile and
-        # seeding-reward reads use Bearer auth; public search intentionally omits
-        # credentials because that changes the endpoint's response contract.
+        # unreviewed endpoints. Crucially, /api/v1/torrents returns a DIFFERENT
+        # response contract when an api-token header is included: that route is
+        # an unfiltered torrent list, not a keyword search. Only the authentication
+        # probe uses the api-token header; profile and seeding-reward reads use
+        # Bearer auth. Search carries the Web-session Cookie when one is
+        # configured, because the site now requires a session for browsing.
         if path not in {
             _READ_ONLY_AUTH_PATH,
             _PROFILE_PATH,
@@ -138,18 +154,7 @@ class RousiProCandidateAdapter:
                 client.stream(
                     "GET",
                     f"{_BASE_URL}{path}",
-                    headers=(
-                        {"api-token": self._api_key, "Accept": "application/json"}
-                        if path == _READ_ONLY_AUTH_PATH
-                        else (
-                            {
-                                "Authorization": _bearer_auth(self._api_key),
-                                "Accept": "application/json",
-                            }
-                            if path in {_PROFILE_PATH, _SEEDING_REWARD_PATH}
-                            else {"Accept": "application/json"}
-                        )
-                    ),
+                    headers=self._read_only_headers(path),
                     params=params,
                 ) as response,
             ):

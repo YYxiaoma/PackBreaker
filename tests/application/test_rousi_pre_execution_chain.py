@@ -93,7 +93,8 @@ async def test_rousi_dual_secret_candidate_cannot_link_without_verified_approval
         assert request.headers.get("authorization") is None
         if request.url.path == "/api/v1/torrents":
             assert request.headers.get("api-token") is None
-            assert request.headers.get("cookie") is None
+            # 搜索现在同样需要 Web 会话；API Key 仍不得出现在搜索请求中。
+            assert request.headers.get("cookie") == cookie
             return httpx2.Response(
                 200,
                 json={

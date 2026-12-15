@@ -21,6 +21,8 @@ import {
   TrendingUp,
   Coins,
   Layers3,
+  Repeat2,
+  KeyRound,
 } from '@lucide/vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import TaskCenterV2 from './components/TaskCenterV2.vue';
@@ -31,6 +33,7 @@ import TorrentYieldPanel from './components/TorrentYieldPanel.vue';
 import MediaCoveragePanel from './components/MediaCoveragePanel.vue';
 import WorkspaceManagement from './components/WorkspaceManagement.vue';
 import MovieDedupPanel from './components/MovieDedupPanel.vue';
+import CrossSeedingPanel from './components/CrossSeedingPanel.vue';
 import AuthGate from './components/AuthGate.vue';
 import PasswordChangeGate from './components/PasswordChangeGate.vue';
 import UserMenuDrawer from './components/UserMenuDrawer.vue';
@@ -116,6 +119,7 @@ const primaryIconMap: Record<PrimaryRoute, IconComponent> = {
 const childIconMap: Record<SecondaryRoute, IconComponent> = {
   数据拆包: FolderSearch,
   数据去重: Copy,
+  辅种任务: Repeat2,
   做种健康巡查: HeartPulse,
   站点资产趋势: TrendingUp,
   种子收益分析: Coins,
@@ -123,6 +127,7 @@ const childIconMap: Record<SecondaryRoute, IconComponent> = {
   CookieCloud配置: Cloud,
   站点配置: Globe,
   下载器配置: HardDrive,
+  IYUU配置: KeyRound,
   通知配置: Bell,
   日志浏览: ListChecks,
   Agent配置: Settings2,
@@ -156,6 +161,7 @@ const searchableNav: SearchEntry[] = [
           {
             数据拆包: '任务 手动 监控 执行 重试',
             数据去重: '任务 去重 影片 文件',
+            辅种任务: '辅种 跨站 种子 pieces-hash 计划任务',
             做种健康巡查: '做种 健康 巡查 异常 H&R tracker 删种',
             站点资产趋势: '资产 趋势 ratio bonus 时魔 做种 PT 总览',
             种子收益分析: '收益 上传 零上传 清理 归因',
@@ -163,6 +169,7 @@ const searchableNav: SearchEntry[] = [
             CookieCloud配置: 'cookie cloud 同步',
             站点配置: '站点 pt cookie api',
             下载器配置: '下载器 qb transmission',
+            IYUU配置: 'iyuu token 索引 pieces hash 跨站 辅种 凭证',
             通知配置: '通知 telegram serverchan',
             日志浏览: '日志 记录 查询 log',
             Agent配置: 'agent ai 模型',
@@ -435,6 +442,7 @@ function openVersionPopover(): void {
         <AboutPage v-else-if="route === '关于'" @open-version="openVersionPopover" />
         <TaskCenterV2 v-else-if="route === '任务中心/数据拆包'" />
         <MovieDedupPanel v-else-if="route === '任务中心/数据去重'" />
+        <CrossSeedingPanel v-else-if="route === '任务中心/辅种任务'" />
         <SeedingHealthPanel
           v-else-if="route === '监控中心/做种健康巡查'"
           @navigate="selectRoute($event)"

@@ -539,7 +539,8 @@ async def test_rousi_isolated_dual_credential_adapter_can_reach_verified_preflig
         requests.append(request.url.path)
         if request.url.path == "/api/v1/torrents":
             assert request.headers.get("api-token") is None
-            assert request.headers.get("cookie") is None
+            # 搜索需要 Web 会话，API Key 仍不得出现在搜索请求中。
+            assert request.headers.get("cookie") == "synthetic-cookie-for-test-only"
             return httpx2.Response(
                 200,
                 json={

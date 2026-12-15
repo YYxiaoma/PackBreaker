@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
 import re
 from base64 import b64decode, b64encode
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from stat import S_ISREG
 from typing import Protocol, cast
 from urllib.parse import urlsplit
 
@@ -359,8 +361,11 @@ class DownloaderAdapterFactory:
         *,
         base_url: str,
         credential: DownloaderCredential | None,
+        torrent_dir: Path | None = None,
     ) -> TransmissionAdapter:
-        return TransmissionAdapter(base_url, credential, transport=self._transport)
+        return TransmissionAdapter(
+            base_url, credential, transport=self._transport, torrent_dir=torrent_dir
+        )
 
 
 class QbittorrentAdapter:
@@ -935,12 +940,21 @@ class TransmissionAdapter:
         credential: DownloaderCredential | None,
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
+        torrent_dir: Path | None = None,
     ) -> None:
         self._base_url = base_url
         self._credential = credential
         self._transport = transport
+        # 宿主侧可读的 Transmission <config>/torrents 目录；用于 4.1+ 回读种子。
+        self._torrent_dir = torrent_dir
         # None=尚未探测；"jsonrpc2"=Transmission 4.1+；"legacy"=4.0.x 及更早的旧信封。
         self._dialect: str | None = None
+
+    @property
+    def export_reads_local_torrent(self) -> bool:
+        """导出是否走宿主目录读盘（不走网络），扫描器据此不受网络导出预算限制。"""
+
+        return self._torrent_dir is not None
 
     async def test_connection(self) -> ConnectionTestResult:
         result, rpc_header = await self._rpc(
@@ -1269,7 +1283,8 @@ class TransmissionAdapter:
         normalized = _normalize_torrent_hash(torrent_hash)
         result, _ = await self._rpc(
             "torrent_get",
-            {"ids": [normalized], "fields": ["hash_string", "torrentFile"]},
+            # Transmission 4.1 起字段改为 snake_case；旧字段仍保留但不再返回内容。
+            {"ids": [normalized], "fields": ["hash_string", "torrent_file", "torrentFile"]},
         )
         raw_torrents = result.get("torrents")
         if not isinstance(raw_torrents, list) or not raw_torrents:
@@ -1277,7 +1292,20 @@ class TransmissionAdapter:
                 "DOWNLOADER_TORRENT_NOT_FOUND", "Transmission 中找不到该种子"
             )
         raw = raw_torrents[0]
-        encoded = raw.get("torrentFile") if isinstance(raw, dict) else None
+        encoded = (
+            (raw.get("torrent_file") or raw.get("torrentFile")) if isinstance(raw, dict) else None
+        )
+        # Transmission 4.1 的 torrent_file 返回的是守护进程容器内的路径，
+        # 不是 base64 内容。配置了宿主侧种子目录（挂载或镜像）时按文件名回读；
+        # 没配置或读不到就显式告知调用方，让扫描降级为名称召回。
+        if isinstance(encoded, str) and encoded.endswith(".torrent") and "/" in encoded:
+            local = self._read_local_torrent(encoded)
+            if local is None:
+                raise DownloaderAdapterError(
+                    "DOWNLOADER_EXPORT_UNSUPPORTED",
+                    "Transmission 4.1 只返回种子文件路径，且宿主侧种子目录不可读",
+                )
+            return local
         if not isinstance(encoded, str) or not encoded:
             raise DownloaderAdapterError(
                 "DOWNLOADER_INVALID_RESPONSE", "Transmission 未返回 torrent 内容"
@@ -1292,6 +1320,33 @@ class TransmissionAdapter:
             raise DownloaderAdapterError(
                 "DOWNLOADER_INVALID_RESPONSE", "Transmission 导出的 torrent 内容无效"
             )
+        return content
+
+    def _read_local_torrent(self, remote_path: str) -> bytes | None:
+        """按容器内路径回读 .torrent：只在配置目录里找同名文件，不做目录遍历。"""
+
+        root = self._torrent_dir
+        if root is None:
+            return None
+        name = PurePosixPath(remote_path).name
+        if not name.endswith(".torrent") or name in {".", ".."}:
+            return None
+        try:
+            fd = os.open(root / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return None
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not S_ISREG(info.st_mode):
+                    return None
+                if info.st_size <= 0 or info.st_size > _MAX_TORRENT_UPLOAD_BYTES:
+                    return None
+                content = handle.read(_MAX_TORRENT_UPLOAD_BYTES + 1)
+        except OSError:
+            return None
+        if content[:1] != b"d":
+            return None
         return content
 
     async def stop_torrent(self, torrent_hash: str) -> None:

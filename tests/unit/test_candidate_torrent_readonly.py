@@ -50,7 +50,8 @@ async def test_rousi_one_shot_acceptance_separates_api_key_and_cookie() -> None:
         assert request.headers.get("authorization") is None
         if request.url.path == "/api/v1/torrents":
             assert request.headers.get("api-token") is None
-            assert request.headers.get("cookie") is None
+            # 一次性验收同样使用 Web 会话搜索；API Key 只用于认证探测。
+            assert request.headers.get("cookie") == cookie
             return httpx2.Response(
                 200,
                 json={

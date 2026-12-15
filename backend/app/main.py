@@ -1,8 +1,10 @@
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
@@ -13,6 +15,7 @@ from starlette.responses import Response
 from backend.app.api.ai_agent import router as ai_agent_router
 from backend.app.api.auth import router as auth_router
 from backend.app.api.cookiecloud import router as cookiecloud_router
+from backend.app.api.cross_seeding import router as cross_seeding_router
 from backend.app.api.downloaders import router as downloader_router
 from backend.app.api.health import router as health_router
 from backend.app.api.media_coverage import router as media_coverage_router
@@ -34,6 +37,18 @@ from backend.app.application.auth import AuthService
 from backend.app.application.backup_schedule import BackupDriver, BackupScheduleService
 from backend.app.application.cookiecloud import CookieCloudService
 from backend.app.application.cookiecloud_driver import CookieCloudDriver
+from backend.app.application.cross_seed_index_driver import CrossSeedIndexRefreshDriver
+from backend.app.application.cross_seeding import CrossSeedService
+from backend.app.application.cross_seeding_driver import CrossSeedDriver
+from backend.app.application.cross_seeding_index import (
+    HashIndexService,
+    IyuuProvider,
+    load_site_api_providers,
+)
+from backend.app.application.cross_seeding_index_settings import (
+    CrossSeedIndexSettingService,
+    IndexRuntimeConfig,
+)
 from backend.app.application.downloaders import DownloaderService
 from backend.app.application.errors import ApplicationError
 from backend.app.application.media_coverage import MediaCoverageService
@@ -92,6 +107,7 @@ from backend.app.infrastructure.site_reliability import SiteReliabilityRegistry
 from backend.app.versioning import app_version
 
 _request_logger = logging.getLogger("packbreaker.http")
+_startup_logger = logging.getLogger("packbreaker.startup")
 _recovery_logger = logging.getLogger("packbreaker.recovery")
 _QUIET_SUCCESSFUL_GET_PATHS = frozenset(
     {
@@ -298,6 +314,7 @@ def create_app(
             resolved_runtime.session_factory,
             secret_store,
             data_root=resolved_settings.data_dir,
+            transmission_torrent_dir=resolved_settings.transmission_torrent_dir,
         )
         app.state.downloader_service = downloader_service
         torrent_yield_service = TorrentYieldService(
@@ -348,6 +365,69 @@ def create_app(
             media_coverage_service, timezone=resolved_settings.timezone
         )
         app.state.media_coverage_driver = media_coverage_driver
+        env_sid_map: dict[str, str] = {}
+        raw_sid_map = resolved_settings.cross_seed_iyuu_sid_map.strip()
+        if raw_sid_map:
+            try:
+                parsed = json.loads(raw_sid_map)
+            except ValueError:
+                _startup_logger.warning("cross_seed_iyuu_sid_map 不是合法 JSON，已忽略")
+            else:
+                if isinstance(parsed, dict):
+                    env_sid_map = {str(key): str(value) for key, value in parsed.items()}
+        env_index_config = IndexRuntimeConfig(
+            enabled=resolved_settings.cross_seed_index_enabled,
+            token=(
+                resolved_settings.cross_seed_iyuu_token.get_secret_value()
+                if resolved_settings.cross_seed_iyuu_token is not None
+                else None
+            ),
+            base_url=resolved_settings.cross_seed_iyuu_base_url,
+            batch_size=resolved_settings.cross_seed_iyuu_batch_size,
+            sid_map=env_sid_map,
+        )
+        hash_index_service = HashIndexService(resolved_runtime.session_factory, [])
+
+        def _build_index_providers(config: IndexRuntimeConfig) -> list[Any]:
+            providers: list[Any] = []
+            if config.enabled and config.token:
+                providers.append(
+                    IyuuProvider(
+                        config.token,
+                        base_url=config.base_url,
+                        batch_size=config.batch_size,
+                        sid_map=config.sid_map,
+                    )
+                )
+            if config.enabled:
+                providers.extend(
+                    load_site_api_providers(resolved_runtime.session_factory, secret_store)
+                )
+            return providers
+
+        index_setting_service = CrossSeedIndexSettingService(
+            resolved_runtime.session_factory,
+            secret_store,
+            provider_factory=_build_index_providers,
+            index_service=hash_index_service,
+            env_defaults=env_index_config,
+        )
+        index_setting_service.ensure_default()
+        app.state.cross_seed_index_setting_service = index_setting_service
+        app.state.cross_seed_index_service = hash_index_service
+        index_refresh_driver = CrossSeedIndexRefreshDriver(index_setting_service)
+        app.state.cross_seed_index_refresh_driver = index_refresh_driver
+        index_refresh_driver.start()
+        app.state.cross_seed_service = CrossSeedService(
+            resolved_runtime.session_factory,
+            downloader_service,
+            site_service,
+            path_scope=path_scope,
+            sample_pieces=resolved_settings.unpack_verify_sample_pieces,
+            timezone=resolved_settings.timezone,
+            hash_index=hash_index_service,
+            notification_service=notification_service,
+        )
         unpack_template_service = UnpackTemplateService(
             resolved_runtime.session_factory,
             data_dir=resolved_settings.data_dir,
@@ -533,6 +613,17 @@ def create_app(
         )
         app.state.movie_dedup_driver = movie_dedup_driver
         movie_dedup_driver.start()
+        cross_seed_driver = CrossSeedDriver(
+            app.state.cross_seed_service,
+            interval_seconds=resolved_settings.cross_seed_driver_interval_seconds,
+            run_limit=resolved_settings.cross_seed_driver_run_limit,
+            schedule_limit=resolved_settings.cross_seed_schedule_limit,
+            scan_limit=resolved_settings.cross_seed_scan_limit,
+            stale_seconds=resolved_settings.cross_seed_driver_stale_seconds,
+            catch_up_limit=resolved_settings.cross_seed_catch_up_limit,
+        )
+        app.state.cross_seed_driver = cross_seed_driver
+        cross_seed_driver.start()
         notification_driver = NotificationDriver(
             notification_service,
             interval_seconds=resolved_settings.notification_driver_interval_seconds,
@@ -601,6 +692,7 @@ def create_app(
             # 先停驱动再关服务：反过来的话关机窗口里驱动还能触发一次扫描，
             # 撞上已经在关闭的服务。
             await media_coverage_driver.stop()
+            await index_refresh_driver.stop()
             await media_coverage_service.shutdown()
             await resource_sampler.stop()
             await ai_telegram_driver.stop()
@@ -611,6 +703,7 @@ def create_app(
             await cookiecloud_driver.stop()
             await notification_driver.stop()
             await movie_dedup_driver.stop()
+            await cross_seed_driver.stop()
             await unpack_driver.stop()
             resolved_runtime.stop()
 
@@ -703,6 +796,7 @@ def create_app(
     app.include_router(ai_agent_router, prefix="/api/v1")
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(cookiecloud_router, prefix="/api/v1")
+    app.include_router(cross_seeding_router, prefix="/api/v1")
     app.include_router(downloader_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(movie_dedup_router, prefix="/api/v1")

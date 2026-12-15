@@ -18,6 +18,7 @@ class NotificationEventType(StrEnum):
     SITE_CREATED = "SITE_CREATED"
     VERSION_UPDATE_AVAILABLE = "VERSION_UPDATE_AVAILABLE"
     SITE_RELIABILITY = "SITE_RELIABILITY"
+    CROSS_SEED_BATCH_RESULT = "CROSS_SEED_BATCH_RESULT"
 
 
 # 默认订阅集合必须与真正有生产者的产品事件一致，否则 UI 上的勾选
@@ -30,6 +31,7 @@ PRODUCT_NOTIFICATION_EVENT_TYPES: tuple[NotificationEventType, ...] = (
     NotificationEventType.SITE_CREATED,
     NotificationEventType.VERSION_UPDATE_AVAILABLE,
     NotificationEventType.SITE_RELIABILITY,
+    NotificationEventType.CROSS_SEED_BATCH_RESULT,
 )
 
 DEFAULT_NOTIFICATION_AGGREGATION_SECONDS = 300
@@ -145,6 +147,11 @@ _PRODUCT_EVENT_TEMPLATES: dict[NotificationEventType, tuple[str, NotificationSev
         "发现新版本",
         NotificationSeverity.INFO,
         "当前版本 {subject}，检测到可用更新。",
+    ),
+    NotificationEventType.CROSS_SEED_BATCH_RESULT: (
+        "跨站辅种批次结束",
+        NotificationSeverity.INFO,
+        "任务「{subject}」的辅种批次已结束，请到任务中心查看结果。",
     ),
 }
 

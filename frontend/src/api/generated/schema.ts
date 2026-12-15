@@ -262,6 +262,415 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/cross-seeding/batches': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Batches */
+    get: operations['list_batches_api_v1_cross_seeding_batches_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/batches/{batch_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Batch */
+    get: operations['get_batch_api_v1_cross_seeding_batches__batch_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/cache/clear': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Clear Cache */
+    post: operations['clear_cache_api_v1_cross_seeding_cache_clear_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/execute': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Execute */
+    post: operations['execute_api_v1_cross_seeding_execute_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/index/refresh': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refresh Index
+     * @description 推进一片全量刷新；反复调用会带着 cursor 扫完全部源种子。
+     */
+    post: operations['refresh_index_api_v1_cross_seeding_index_refresh_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/index/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Index Settings */
+    get: operations['get_index_settings_api_v1_cross_seeding_index_settings_get'];
+    /** Update Index Settings */
+    put: operations['update_index_settings_api_v1_cross_seeding_index_settings_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/index/settings/probe': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Probe Index Settings
+     * @description 验证 Token：带 token 时测草稿值，不带则测已保存的凭证。
+     */
+    post: operations['probe_index_settings_api_v1_cross_seeding_index_settings_probe_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/index/status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Index Status */
+    get: operations['get_index_status_api_v1_cross_seeding_index_status_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview */
+    post: operations['preview_api_v1_cross_seeding_preview_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Runs */
+    get: operations['list_runs_api_v1_cross_seeding_runs_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/runs/{run_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Run */
+    get: operations['get_run_api_v1_cross_seeding_runs__run_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/runs/{run_id}/reconcile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reconcile Run */
+    post: operations['reconcile_run_api_v1_cross_seeding_runs__run_id__reconcile_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/runs/{run_id}/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry Run */
+    post: operations['retry_run_api_v1_cross_seeding_runs__run_id__retry_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Settings */
+    get: operations['get_settings_api_v1_cross_seeding_settings_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Sources */
+    get: operations['list_sources_api_v1_cross_seeding_sources_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/sources/facets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Source Facets
+     * @description 过滤条件的候选值：标签、分类、目录。只读下载器列表，不写库。
+     */
+    get: operations['get_source_facets_api_v1_cross_seeding_sources_facets_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/sources/scan': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Scan Sources */
+    post: operations['scan_sources_api_v1_cross_seeding_sources_scan_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/sources/scan/{scan_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Scan Job */
+    get: operations['get_scan_job_api_v1_cross_seeding_sources_scan__scan_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/summary': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Summary */
+    get: operations['get_summary_api_v1_cross_seeding_summary_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/tasks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Tasks */
+    get: operations['list_tasks_api_v1_cross_seeding_tasks_get'];
+    put?: never;
+    /** Create Task */
+    post: operations['create_task_api_v1_cross_seeding_tasks_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/tasks/scope-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview Scope
+     * @description 按作用域试算：命中多少、被哪条规则挡掉多少、样例是什么。
+     *
+     *     只读：不写扫描结果、不建批次、不碰下载器写入。
+     */
+    post: operations['preview_scope_api_v1_cross_seeding_tasks_scope_preview_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/tasks/{task_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Task */
+    get: operations['get_task_api_v1_cross_seeding_tasks__task_id__get'];
+    /** Update Task */
+    put: operations['update_task_api_v1_cross_seeding_tasks__task_id__put'];
+    post?: never;
+    /** Delete Task */
+    delete: operations['delete_task_api_v1_cross_seeding_tasks__task_id__delete'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/tasks/{task_id}/run': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Run Task */
+    post: operations['run_task_api_v1_cross_seeding_tasks__task_id__run_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/downloaders': {
     parameters: {
       query?: never;
@@ -2766,6 +3175,1061 @@ export interface components {
       /** Watched Torrent Count */
       watched_torrent_count: number;
     };
+    /** CrossSeedBatchAcceptedResponse */
+    CrossSeedBatchAcceptedResponse: {
+      /**
+       * Accepted
+       * @default true
+       */
+      accepted: boolean;
+      /** Batch Id */
+      batch_id: string;
+      /** Detail */
+      detail?: string | null;
+      /** Status */
+      status?: string | null;
+    };
+    /** CrossSeedBatchDetailResponse */
+    CrossSeedBatchDetailResponse: {
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Downloader Ids */
+      downloader_ids?: string[];
+      /** Dry Run */
+      dry_run: boolean;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /**
+       * Item Total
+       * @default 0
+       */
+      item_total: number;
+      /** Items */
+      items?: components['schemas']['CrossSeedBatchItemResponse'][];
+      /** Phase */
+      phase: string;
+      /** Result */
+      result: string | null;
+      /** Runs */
+      runs?: components['schemas']['CrossSeedRunResponse'][];
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Skip Reasons */
+      skip_reasons?: {
+        [key: string]: number;
+      };
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Stats */
+      stats?: {
+        [key: string]: unknown;
+      };
+      /** Status */
+      status: string;
+      /** Target Sites */
+      target_sites?: string[];
+      /** Task Id */
+      task_id: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /** CrossSeedBatchItemResponse */
+    CrossSeedBatchItemResponse: {
+      /** Run Id */
+      run_id?: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Skip Detail */
+      skip_detail?: string | null;
+      /** Skip Reason */
+      skip_reason: string;
+      /** Source Key */
+      source_key: string;
+      /** Source Name */
+      source_name: string;
+      /** State */
+      state: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** CrossSeedBatchListResponse */
+    CrossSeedBatchListResponse: {
+      /** Items */
+      items: components['schemas']['CrossSeedBatchResponse'][];
+      /** Page */
+      page: number;
+      /** Page Size */
+      page_size: number;
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedBatchResponse */
+    CrossSeedBatchResponse: {
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Downloader Ids */
+      downloader_ids?: string[];
+      /** Dry Run */
+      dry_run: boolean;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /** Phase */
+      phase: string;
+      /** Result */
+      result: string | null;
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Skip Reasons */
+      skip_reasons?: {
+        [key: string]: number;
+      };
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Stats */
+      stats?: {
+        [key: string]: unknown;
+      };
+      /** Status */
+      status: string;
+      /** Target Sites */
+      target_sites?: string[];
+      /** Task Id */
+      task_id: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /** CrossSeedCacheClearResponse */
+    CrossSeedCacheClearResponse: {
+      /** Cleared */
+      cleared: boolean;
+      /**
+       * Plans Cleared
+       * @default 0
+       */
+      plans_cleared: number;
+    };
+    /** CrossSeedCandidateResponse */
+    CrossSeedCandidateResponse: {
+      /** Confidence */
+      confidence: string | null;
+      /** Evidence */
+      evidence: {
+        [key: string]: unknown;
+      };
+      /** Id */
+      id: string;
+      /** Info Hash */
+      info_hash: string | null;
+      /** Pieces Hash */
+      pieces_hash: string | null;
+      /** Preview Id */
+      preview_id?: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Remote Torrent Id */
+      remote_torrent_id: string;
+      /** Site Key */
+      site_key: string;
+      /** Size Delta Bytes */
+      size_delta_bytes: number | null;
+      /** Status */
+      status: string;
+      /** Strategy */
+      strategy: string | null;
+      /** Title */
+      title: string;
+    };
+    /** CrossSeedExecuteOutcome */
+    CrossSeedExecuteOutcome: {
+      /** Candidate Id */
+      candidate_id: string;
+      /** Detail */
+      detail: string;
+      /** Error Code */
+      error_code?: string | null;
+      /** Journal Id */
+      journal_id?: string | null;
+      /** Result */
+      result?: string | null;
+      /** Site Key */
+      site_key: string;
+      /** Status */
+      status: string;
+      /** Torrent Hash */
+      torrent_hash?: string | null;
+      /** Verification Level */
+      verification_level?: string | null;
+    };
+    /** CrossSeedExecuteRequest */
+    CrossSeedExecuteRequest: {
+      /**
+       * Dry Run
+       * @default false
+       */
+      dry_run: boolean;
+      /** Expected Candidate Count */
+      expected_candidate_count?: number | null;
+      /** Plan Digest */
+      plan_digest: string;
+    };
+    /** CrossSeedExecuteResponse */
+    CrossSeedExecuteResponse: {
+      /**
+       * Accepted
+       * @default true
+       */
+      accepted: boolean;
+      /**
+       * Added
+       * @default 0
+       */
+      added: number;
+      /** Detail */
+      detail?: string | null;
+      /** Error Code */
+      error_code?: string | null;
+      /**
+       * Existed
+       * @default 0
+       */
+      existed: number;
+      /**
+       * Failed
+       * @default 0
+       */
+      failed: number;
+      /** Outcomes */
+      outcomes?: components['schemas']['CrossSeedExecuteOutcome'][];
+      /**
+       * Reconcile Required
+       * @default 0
+       */
+      reconcile_required: number;
+      /** Result */
+      result?: string | null;
+      /** Run Id */
+      run_id: string;
+      /** Status */
+      status?: string | null;
+    };
+    /** CrossSeedFacetResponse */
+    CrossSeedFacetResponse: {
+      /** Categories */
+      categories?: components['schemas']['CrossSeedFacetValue'][];
+      /** Paths */
+      paths?: components['schemas']['CrossSeedFacetValue'][];
+      /** Tags */
+      tags?: components['schemas']['CrossSeedFacetValue'][];
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedFacetValue */
+    CrossSeedFacetValue: {
+      /** Count */
+      count: number;
+      /** Value */
+      value: string;
+    };
+    /** CrossSeedIndexProbeRequest */
+    CrossSeedIndexProbeRequest: {
+      /** Base Url */
+      base_url?: string | null;
+      /** Token */
+      token?: string | null;
+    };
+    /** CrossSeedIndexProbeResponse */
+    CrossSeedIndexProbeResponse: {
+      /** Base Url */
+      base_url: string;
+      /** Error Code */
+      error_code?: string | null;
+      /**
+       * Site Count
+       * @default 0
+       */
+      site_count: number;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'OK' | 'FAILED';
+      /**
+       * Tested At
+       * Format: date-time
+       */
+      tested_at: string;
+    };
+    /** CrossSeedIndexRefreshResponse */
+    CrossSeedIndexRefreshResponse: {
+      /**
+       * Batch Size
+       * @default 0
+       */
+      batch_size: number;
+      /** Cursor */
+      cursor?: string | null;
+      /**
+       * Hits
+       * @default 0
+       */
+      hits: number;
+      /**
+       * Processed
+       * @default 0
+       */
+      processed: number;
+      /** Providers */
+      providers?: {
+        [key: string]: unknown;
+      };
+      /** Refreshed At */
+      refreshed_at?: string | null;
+      /**
+       * Requested
+       * @default 0
+       */
+      requested: number;
+      /**
+       * Total
+       * @default 0
+       */
+      total: number;
+      /**
+       * Wrapped
+       * @default false
+       */
+      wrapped: boolean;
+    };
+    /** CrossSeedIndexSettingResponse */
+    CrossSeedIndexSettingResponse: {
+      /** Auto Refresh Enabled */
+      auto_refresh_enabled: boolean;
+      /** Base Url */
+      base_url: string;
+      /** Batch Size */
+      batch_size: number;
+      /**
+       * Connection Status
+       * @default UNTESTED
+       * @enum {string}
+       */
+      connection_status: 'UNTESTED' | 'OK' | 'FAILED';
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Last Error Code */
+      last_error_code?: string | null;
+      /** Last Test At */
+      last_test_at?: string | null;
+      /** Refresh Batch Size */
+      refresh_batch_size: number;
+      /** Refresh Cursor */
+      refresh_cursor?: string | null;
+      /** Refresh Interval Minutes */
+      refresh_interval_minutes: number;
+      /** Refresh Last At */
+      refresh_last_at?: string | null;
+      /** Refresh Last Result */
+      refresh_last_result?: {
+        [key: string]: unknown;
+      };
+      /**
+       * Refresh Processed
+       * @default 0
+       */
+      refresh_processed: number;
+      /** Refresh Round Started At */
+      refresh_round_started_at?: string | null;
+      /**
+       * Refresh Total
+       * @default 0
+       */
+      refresh_total: number;
+      /** Sid Map */
+      sid_map?: {
+        [key: string]: string;
+      };
+      /** Token Configured */
+      token_configured: boolean;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /** Version */
+      version: number;
+    };
+    /** CrossSeedIndexSettingUpdateRequest */
+    CrossSeedIndexSettingUpdateRequest: {
+      /**
+       * Auto Refresh Enabled
+       * @default false
+       */
+      auto_refresh_enabled: boolean;
+      /**
+       * Base Url
+       * @default https://2025.iyuu.cn
+       */
+      base_url: string;
+      /**
+       * Batch Size
+       * @default 200
+       */
+      batch_size: number;
+      /**
+       * Enabled
+       * @default false
+       */
+      enabled: boolean;
+      /** Expected Version */
+      expected_version?: number | null;
+      /**
+       * Refresh Batch Size
+       * @default 200
+       */
+      refresh_batch_size: number;
+      /**
+       * Refresh Interval Minutes
+       * @default 30
+       */
+      refresh_interval_minutes: number;
+      /** Sid Map */
+      sid_map?: {
+        [key: string]: string;
+      };
+      /** Token */
+      token?: string | null;
+      /**
+       * Token Action
+       * @default KEEP
+       * @enum {string}
+       */
+      token_action: 'KEEP' | 'SET' | 'CLEAR';
+    };
+    /** CrossSeedIndexStatusResponse */
+    CrossSeedIndexStatusResponse: {
+      /** Enabled */
+      enabled: boolean;
+      /** Providers */
+      providers?: string[];
+      /**
+       * Valid Hits
+       * @default 0
+       */
+      valid_hits: number;
+    };
+    /** CrossSeedPreviewRequest */
+    CrossSeedPreviewRequest: {
+      /**
+       * Dry Run
+       * @default false
+       */
+      dry_run: boolean;
+      /**
+       * Recall Strategy
+       * @default AUTO
+       * @enum {string}
+       */
+      recall_strategy: 'AUTO' | 'PIECES_FIRST' | 'NAME_ONLY';
+      /** Source Key */
+      source_key: string;
+      /** Target Sites */
+      target_sites: string[];
+    };
+    /** CrossSeedPreviewResponse */
+    CrossSeedPreviewResponse: {
+      /** Candidates */
+      candidates: components['schemas']['CrossSeedCandidateResponse'][];
+      /** Layers */
+      layers?: string[];
+      /** Plan Digest */
+      plan_digest: string;
+    };
+    /** CrossSeedReconcileResponse */
+    CrossSeedReconcileResponse: {
+      /**
+       * Pending
+       * @default 0
+       */
+      pending: number;
+      /**
+       * Reconciled
+       * @default 0
+       */
+      reconciled: number;
+      /** Run Id */
+      run_id: string;
+    };
+    /** CrossSeedRunDetailResponse */
+    CrossSeedRunDetailResponse: {
+      /**
+       * Allow Name Search
+       * @default true
+       */
+      allow_name_search: boolean;
+      /** Batch Id */
+      batch_id?: string | null;
+      /** Candidates */
+      candidates: components['schemas']['CrossSeedCandidateResponse'][];
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /** Result */
+      result: string | null;
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Source */
+      source: string;
+      /** Source Key */
+      source_key: string;
+      /** Source Site Key */
+      source_site_key: string | null;
+      /** Source Torrent Name */
+      source_torrent_name: string;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Status */
+      status: string;
+      /** Strategy */
+      strategy: string | null;
+      /** Target Site Key */
+      target_site_key: string;
+      /** Task Id */
+      task_id: string | null;
+      /** Torrent Hash */
+      torrent_hash: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /** CrossSeedRunListResponse */
+    CrossSeedRunListResponse: {
+      /** Counts */
+      counts: {
+        [key: string]: number;
+      };
+      /** Items */
+      items: components['schemas']['CrossSeedRunResponse'][];
+      /** Page */
+      page: number;
+      /** Page Size */
+      page_size: number;
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedRunResponse */
+    CrossSeedRunResponse: {
+      /**
+       * Allow Name Search
+       * @default true
+       */
+      allow_name_search: boolean;
+      /** Batch Id */
+      batch_id?: string | null;
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /** Result */
+      result: string | null;
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Source */
+      source: string;
+      /** Source Key */
+      source_key: string;
+      /** Source Site Key */
+      source_site_key: string | null;
+      /** Source Torrent Name */
+      source_torrent_name: string;
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Status */
+      status: string;
+      /** Strategy */
+      strategy: string | null;
+      /** Target Site Key */
+      target_site_key: string;
+      /** Task Id */
+      task_id: string | null;
+      /** Torrent Hash */
+      torrent_hash: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /**
+     * CrossSeedScanJobResponse
+     * @description 扫描任务：POST 返回入队结果，GET 返回进度，两者共用同一契约。
+     */
+    CrossSeedScanJobResponse: {
+      /**
+       * Accepted
+       * @default true
+       */
+      accepted: boolean;
+      /**
+       * Added
+       * @default 0
+       */
+      added: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Detail */
+      detail?: string | null;
+      /** Downloader Ids */
+      downloader_ids?: string[];
+      /** Error Code */
+      error_code?: string | null;
+      /** Error Detail */
+      error_detail?: string | null;
+      /** Finished At */
+      finished_at?: string | null;
+      /** Message */
+      message?: string | null;
+      /**
+       * Removed
+       * @default 0
+       */
+      removed: number;
+      /** Scan Id */
+      scan_id: string;
+      /**
+       * Scanned
+       * @default 0
+       */
+      scanned: number;
+      /** Started At */
+      started_at?: string | null;
+      /** Status */
+      status: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /** CrossSeedScanRequest */
+    CrossSeedScanRequest: {
+      /** Downloader Ids */
+      downloader_ids?: string[];
+    };
+    /** CrossSeedScopePreviewRequest */
+    CrossSeedScopePreviewRequest: {
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters?: {
+        [key: string]: unknown;
+      };
+    };
+    /** CrossSeedScopePreviewResponse */
+    CrossSeedScopePreviewResponse: {
+      /** Considered */
+      considered: number;
+      /** Downloader Ids */
+      downloader_ids: string[];
+      /** Filtered */
+      filtered?: {
+        [key: string]: number;
+      };
+      /** Matched */
+      matched: number;
+      /** Samples */
+      samples?: components['schemas']['CrossSeedScopeSample'][];
+      /**
+       * Scanned At
+       * Format: date-time
+       */
+      scanned_at: string;
+      /** Sources */
+      sources: number;
+    };
+    /** CrossSeedScopeSample */
+    CrossSeedScopeSample: {
+      /** Downloader Name */
+      downloader_name?: string | null;
+      /**
+       * Member Count
+       * @default 1
+       */
+      member_count: number;
+      /** Name */
+      name: string;
+      /** Save Path */
+      save_path: string;
+      /** Site Key */
+      site_key?: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Source Key */
+      source_key: string;
+    };
+    /** CrossSeedSettingsResponse */
+    CrossSeedSettingsResponse: {
+      /** Auto Approved */
+      auto_approved: boolean;
+      /** Cache Ttl Hours */
+      cache_ttl_hours: number;
+      /**
+       * Index Enabled
+       * @default false
+       */
+      index_enabled: boolean;
+      /** Index Providers */
+      index_providers?: string[];
+      /** Request Budget */
+      request_budget: number;
+      /** Request Interval Seconds */
+      request_interval_seconds: number;
+      /** Skip Checking */
+      skip_checking: boolean;
+    };
+    /** CrossSeedSourceResponse */
+    CrossSeedSourceResponse: {
+      /** Downloader Id */
+      downloader_id: string;
+      /** Downloader Name */
+      downloader_name?: string | null;
+      /** Fingerprint */
+      fingerprint?: {
+        [key: string]: unknown;
+      };
+      /** First Seen At */
+      first_seen_at?: string | null;
+      /**
+       * Member Count
+       * @default 1
+       */
+      member_count: number;
+      /** Member Downloaders */
+      member_downloaders?: string[];
+      /** Name */
+      name: string;
+      /** Save Path */
+      save_path: string;
+      /** Seeded Sites */
+      seeded_sites: string[];
+      /** Site Key */
+      site_key?: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Source Key */
+      source_key: string;
+      /** Status */
+      status: string;
+      /** Strategies */
+      strategies: string[];
+      /** Torrent Hash */
+      torrent_hash: string;
+      /** Torrent Hashes */
+      torrent_hashes?: string[];
+    };
+    /** CrossSeedSummaryResponse */
+    CrossSeedSummaryResponse: {
+      /** Auto Approved */
+      auto_approved: boolean;
+      /** Candidate Count */
+      candidate_count: number;
+      /** Failed Today */
+      failed_today: number;
+      /** Last Scanned At */
+      last_scanned_at?: string | null;
+      /** Run Count */
+      run_count: number;
+      /** Site Count */
+      site_count: number;
+      /** Skipped Today */
+      skipped_today: number;
+      /** Source Count */
+      source_count: number;
+      /** Success Today */
+      success_today: number;
+    };
+    /** CrossSeedTaskCreateRequest */
+    CrossSeedTaskCreateRequest: {
+      /**
+       * Catch Up Lookback Minutes
+       * @default 1440
+       */
+      catch_up_lookback_minutes: number;
+      /**
+       * Catch Up Max Windows
+       * @default 6
+       */
+      catch_up_max_windows: number;
+      /**
+       * Catch Up Mode
+       * @default SINGLE
+       * @enum {string}
+       */
+      catch_up_mode: 'NONE' | 'SINGLE' | 'PER_WINDOW';
+      /** Cron Expression */
+      cron_expression?: string | null;
+      /**
+       * Dry Run
+       * @default false
+       */
+      dry_run: boolean;
+      /** Interval Minutes */
+      interval_minutes?: number | null;
+      /**
+       * Max Adds Per Run
+       * @default 50
+       */
+      max_adds_per_run: number;
+      /**
+       * Max Name Search Per Run
+       * @default 20
+       */
+      max_name_search_per_run: number;
+      /**
+       * Max Sources Per Run
+       * @default 2000
+       */
+      max_sources_per_run: number;
+      /** Name */
+      name: string;
+      /**
+       * Notify
+       * @default true
+       */
+      notify: boolean;
+      /**
+       * Only New Since Last Run
+       * @default true
+       */
+      only_new_since_last_run: boolean;
+      /**
+       * Recall Strategy
+       * @default AUTO
+       * @enum {string}
+       */
+      recall_strategy: 'AUTO' | 'PIECES_FIRST' | 'NAME_ONLY';
+      /**
+       * Schedule Mode
+       * @default MANUAL
+       * @enum {string}
+       */
+      schedule_mode: 'MANUAL' | 'CRON' | 'INTERVAL';
+      /**
+       * Skip Seeded Sites
+       * @default true
+       */
+      skip_seeded_sites: boolean;
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters?: {
+        [key: string]: unknown;
+      };
+      /** Target Sites */
+      target_sites: string[];
+    };
+    /** CrossSeedTaskDeleteResponse */
+    CrossSeedTaskDeleteResponse: {
+      /** Deleted */
+      deleted: boolean;
+      /** Id */
+      id: string;
+    };
+    /** CrossSeedTaskListResponse */
+    CrossSeedTaskListResponse: {
+      /** Items */
+      items: components['schemas']['CrossSeedTaskResponse'][];
+      /** Page */
+      page: number;
+      /** Page Size */
+      page_size: number;
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedTaskResponse */
+    CrossSeedTaskResponse: {
+      /** Catch Up Lookback Minutes */
+      catch_up_lookback_minutes: number;
+      /** Catch Up Max Windows */
+      catch_up_max_windows: number;
+      /** Catch Up Mode */
+      catch_up_mode: string;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Cron Expression */
+      cron_expression: string | null;
+      /** Dry Run */
+      dry_run: boolean;
+      /** Filter Summary */
+      filter_summary?: string[];
+      /** Id */
+      id: string;
+      /** Interval Minutes */
+      interval_minutes: number | null;
+      /** Last Catch Up */
+      last_catch_up: {
+        [key: string]: unknown;
+      } | null;
+      /** Last Result */
+      last_result: string | null;
+      /** Last Run At */
+      last_run_at: string | null;
+      /** Last Window At */
+      last_window_at: string | null;
+      /** Max Adds Per Run */
+      max_adds_per_run: number;
+      /** Max Name Search Per Run */
+      max_name_search_per_run: number;
+      /** Max Sources Per Run */
+      max_sources_per_run: number;
+      /** Name */
+      name: string;
+      /** Next Run At */
+      next_run_at: string | null;
+      /** Notify */
+      notify: boolean;
+      /** Only New Since Last Run */
+      only_new_since_last_run: boolean;
+      /** Recall Strategy */
+      recall_strategy: string;
+      /** Schedule Mode */
+      schedule_mode: string;
+      /** Skip Seeded Sites */
+      skip_seeded_sites: boolean;
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters: {
+        [key: string]: unknown;
+      };
+      /** Status */
+      status: string;
+      /** Target Sites */
+      target_sites: string[];
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /** Version */
+      version: number;
+    };
+    /** CrossSeedTaskUpdateRequest */
+    CrossSeedTaskUpdateRequest: {
+      /** Catch Up Lookback Minutes */
+      catch_up_lookback_minutes?: number | null;
+      /** Catch Up Max Windows */
+      catch_up_max_windows?: number | null;
+      /** Catch Up Mode */
+      catch_up_mode?: ('NONE' | 'SINGLE' | 'PER_WINDOW') | null;
+      /** Cron Expression */
+      cron_expression?: string | null;
+      /** Dry Run */
+      dry_run?: boolean | null;
+      /** Interval Minutes */
+      interval_minutes?: number | null;
+      /** Max Adds Per Run */
+      max_adds_per_run?: number | null;
+      /** Max Name Search Per Run */
+      max_name_search_per_run?: number | null;
+      /** Max Sources Per Run */
+      max_sources_per_run?: number | null;
+      /** Name */
+      name?: string | null;
+      /** Notify */
+      notify?: boolean | null;
+      /** Only New Since Last Run */
+      only_new_since_last_run?: boolean | null;
+      /** Recall Strategy */
+      recall_strategy?: ('AUTO' | 'PIECES_FIRST' | 'NAME_ONLY') | null;
+      /** Schedule Mode */
+      schedule_mode?: ('MANUAL' | 'CRON' | 'INTERVAL') | null;
+      /** Skip Seeded Sites */
+      skip_seeded_sites?: boolean | null;
+      /** Source Downloader Ids */
+      source_downloader_ids?: string[] | null;
+      /** Source Filters */
+      source_filters?: {
+        [key: string]: unknown;
+      } | null;
+      /** Status */
+      status?: ('ENABLED' | 'PAUSED') | null;
+      /** Target Sites */
+      target_sites?: string[] | null;
+    };
     /** DownloaderActionRequest */
     DownloaderActionRequest: {
       /**
@@ -3237,7 +4701,8 @@ export interface components {
       | 'DOWNLOADER_CREATED'
       | 'SITE_CREATED'
       | 'VERSION_UPDATE_AVAILABLE'
-      | 'SITE_RELIABILITY';
+      | 'SITE_RELIABILITY'
+      | 'CROSS_SEED_BATCH_RESULT';
     /** NotificationProxyCreateInput */
     NotificationProxyCreateInput: {
       /**
@@ -6076,6 +7541,967 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CookieCloudDraftProbeResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_batches_api_v1_cross_seeding_batches_get: {
+    parameters: {
+      query?: {
+        task_id?: string | null;
+        result?: string | null;
+        page?: number;
+        page_size?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedBatchListResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_batch_api_v1_cross_seeding_batches__batch_id__get: {
+    parameters: {
+      query?: {
+        item_limit?: number;
+      };
+      header?: never;
+      path: {
+        batch_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedBatchDetailResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  clear_cache_api_v1_cross_seeding_cache_clear_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedCacheClearResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  execute_api_v1_cross_seeding_execute_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedExecuteRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedExecuteResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  refresh_index_api_v1_cross_seeding_index_refresh_post: {
+    parameters: {
+      query?: {
+        limit?: number;
+      };
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedIndexRefreshResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_index_settings_api_v1_cross_seeding_index_settings_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedIndexSettingResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  update_index_settings_api_v1_cross_seeding_index_settings_put: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedIndexSettingUpdateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedIndexSettingResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  probe_index_settings_api_v1_cross_seeding_index_settings_probe_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedIndexProbeRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedIndexProbeResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_index_status_api_v1_cross_seeding_index_status_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedIndexStatusResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  preview_api_v1_cross_seeding_preview_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedPreviewRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedPreviewResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_runs_api_v1_cross_seeding_runs_get: {
+    parameters: {
+      query?: {
+        task_id?: string | null;
+        batch_id?: string | null;
+        source?: string | null;
+        result?: string | null;
+        target_site?: string | null;
+        strategy?: string | null;
+        error_code?: string | null;
+        keyword?: string;
+        page?: number;
+        page_size?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedRunListResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_run_api_v1_cross_seeding_runs__run_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedRunDetailResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  reconcile_run_api_v1_cross_seeding_runs__run_id__reconcile_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedReconcileResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  retry_run_api_v1_cross_seeding_runs__run_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        run_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedExecuteResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_settings_api_v1_cross_seeding_settings_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedSettingsResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_sources_api_v1_cross_seeding_sources_get: {
+    parameters: {
+      query?: {
+        keyword?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedSourceResponse'][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_source_facets_api_v1_cross_seeding_sources_facets_get: {
+    parameters: {
+      query?: {
+        downloader_ids?: string[] | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedFacetResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  scan_sources_api_v1_cross_seeding_sources_scan_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: {
+      content: {
+        'application/json': components['schemas']['CrossSeedScanRequest'] | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedScanJobResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_scan_job_api_v1_cross_seeding_sources_scan__scan_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        scan_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedScanJobResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_summary_api_v1_cross_seeding_summary_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedSummaryResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_tasks_api_v1_cross_seeding_tasks_get: {
+    parameters: {
+      query?: {
+        status?: string | null;
+        target_site?: string | null;
+        keyword?: string;
+        page?: number;
+        page_size?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedTaskListResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  create_task_api_v1_cross_seeding_tasks_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedTaskCreateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedTaskResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  preview_scope_api_v1_cross_seeding_tasks_scope_preview_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedScopePreviewRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedScopePreviewResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_task_api_v1_cross_seeding_tasks__task_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        task_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedTaskResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  update_task_api_v1_cross_seeding_tasks__task_id__put: {
+    parameters: {
+      query?: never;
+      header?: {
+        'If-Match'?: string | null;
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        task_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedTaskUpdateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedTaskResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  delete_task_api_v1_cross_seeding_tasks__task_id__delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        'If-Match'?: string | null;
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        task_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedTaskDeleteResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  run_task_api_v1_cross_seeding_tasks__task_id__run_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        task_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedBatchAcceptedResponse'];
         };
       };
       /** @description Validation Error */
