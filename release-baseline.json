@@ -1,16 +1,16 @@
 {
   "format_version": 2,
-  "version": "1.3.0",
-  "tag": "v1.3.0",
-  "commit": "5961dce3fa00375d6e5fcd774045632adb68b208",
+  "version": "1.4.0",
+  "tag": "v1.4.0",
+  "commit": "207958fda11c8bee612eac130c6d52ca9bdede48",
   "platform": "multi",
   "platforms": [
     "linux/amd64",
     "linux/arm64"
   ],
   "image": "ghcr.io/yyxiaoma/packbreaker",
-  "image_digest": "sha256:b70903961bcbb6ed1139a1317d600df3adc77143c5ee5537497116759c5373a3",
-  "immutable_image": "ghcr.io/yyxiaoma/packbreaker@sha256:b70903961bcbb6ed1139a1317d600df3adc77143c5ee5537497116759c5373a3",
-  "alembic_revision": "0067_seeding_watch_constraint_names",
-  "release_workflow_run_id": 45940542165
+  "image_digest": "sha256:8f8c659f3efba998323a454ae18f034d63febb46bd321470a8c4c387159a6c67",
+  "immutable_image": "ghcr.io/yyxiaoma/packbreaker@sha256:8f8c659f3efba998323a454ae18f034d63febb46bd321470a8c4c387159a6c67",
+  "alembic_revision": "0076_cross_seed_deferred_source",
+  "release_workflow_run_id": 49539773322
 }
