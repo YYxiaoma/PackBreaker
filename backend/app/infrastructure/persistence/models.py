@@ -21,6 +21,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.domain.ai_agent import AIConnectionStatus, AIProviderKind
 from backend.app.domain.cross_seeding import (
+    CrossSeedBatchItemReason,
+    CrossSeedBatchItemState,
+    CrossSeedBatchPhase,
+    CrossSeedBatchStatus,
     CrossSeedCandidateStatus,
     CrossSeedCatchUpMode,
     CrossSeedRecallStrategy,
@@ -29,6 +33,7 @@ from backend.app.domain.cross_seeding import (
     CrossSeedRunStatus,
     CrossSeedRunTrigger,
     CrossSeedScheduleMode,
+    CrossSeedSourceStateStatus,
     CrossSeedTaskStatus,
 )
 from backend.app.domain.cross_seeding_index import (
@@ -137,6 +142,15 @@ _CROSS_SEED_HASH_HIT_STATE_SQL = ", ".join(f"'{value.value}'" for value in HashH
 _CROSS_SEED_CANDIDATE_STATUS_SQL = ", ".join(
     f"'{value.value}'" for value in CrossSeedCandidateStatus
 )
+_CROSS_SEED_BATCH_STATUS_SQL = ", ".join(f"'{value.value}'" for value in CrossSeedBatchStatus)
+_CROSS_SEED_BATCH_PHASE_SQL = ", ".join(f"'{value.value}'" for value in CrossSeedBatchPhase)
+_CROSS_SEED_BATCH_ITEM_STATE_SQL = ", ".join(
+    f"'{value.value}'" for value in CrossSeedBatchItemState
+)
+_CROSS_SEED_BATCH_ITEM_REASON_SQL = ", ".join(
+    f"'{value.value}'" for value in CrossSeedBatchItemReason
+)
+_CROSS_SEED_SOURCE_STATE_SQL = ", ".join(f"'{value.value}'" for value in CrossSeedSourceStateStatus)
 _TASK_DEFINITION_KIND_SQL = ", ".join(f"'{value.value}'" for value in TaskDefinitionKind)
 _TASK_DEFINITION_STATUS_SQL = ", ".join(f"'{value.value}'" for value in TaskDefinitionStatus)
 _TASK_SOURCE_KIND_SQL = ", ".join(f"'{value.value}'" for value in TaskSourceKind)
@@ -2413,14 +2427,19 @@ class CrossSeedSource(Base):
     """一次扫描得到的可辅种源种子（按内容键归并后的代表项）。
 
     扫描结果落库，进程重启后源列表、候选预览与「重试」都不再依赖内存。
-    整表以 ``source_key`` 为主键，每次扫描覆盖写；人工标注的
-    ``IGNORED`` / ``SELECTED`` 状态在重扫后保留。
+    以 ``source_key`` 为主键，每次扫描**只覆盖本次扫描范围内的下载器**；
+    人工标注的 ``IGNORED`` / ``SELECTED`` 状态在重扫后保留。
+
+    同一份内容可能同时存在于多台下载器：``downloader_id`` 只是代表成员，
+    ``member_downloaders`` / ``torrent_hashes`` 记录整组的分布，供过滤器
+    （作用在成员上）与批量索引查询使用。
     """
 
     __tablename__ = "cross_seed_source"
     __table_args__ = (
         Index("ix_cross_seed_source_size", "size_bytes"),
         Index("ix_cross_seed_source_scanned", "scanned_at"),
+        Index("ix_cross_seed_source_first_seen", "first_seen_at"),
     )
 
     source_key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -2435,6 +2454,11 @@ class CrossSeedSource(Base):
     seeded_sites: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="SCANNED")
     member_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    member_downloaders: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    torrent_hashes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # 首次入库时间：增量任务的基线。「上次成功批次之后新出现的源」靠它判断，
+    # 重扫必须保留原值，否则每轮都会把全库当成「新增」。
+    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     fingerprint: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     scanned_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
@@ -2462,6 +2486,9 @@ class CrossSeedScanJob(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     status: Mapped[str] = mapped_column(String(12), nullable=False, default="PENDING")
     trigger_label: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 扫描范围：空表示全部启用下载器。范围化的扫描只覆盖这些下载器的源，
+    # 不会把其它下载器已扫描的源当成「消失」删掉。
+    downloader_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     scanned_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
     added_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
     removed_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
@@ -2509,19 +2536,34 @@ class CrossSeedTask(Base):
             name="ck_cross_seed_task_catch_up_lookback",
         ),
         CheckConstraint("version >= 1", name="ck_cross_seed_task_version"),
+        CheckConstraint(
+            "max_sources_per_run BETWEEN 0 AND 20000",
+            name="ck_cross_seed_task_max_sources",
+        ),
+        CheckConstraint(
+            "max_adds_per_run BETWEEN 1 AND 500",
+            name="ck_cross_seed_task_max_adds",
+        ),
+        CheckConstraint(
+            "max_name_search_per_run BETWEEN 0 AND 500",
+            name="ck_cross_seed_task_max_name_search",
+        ),
         Index("ix_cross_seed_task_status", "status", "next_run_at"),
-        Index("ix_cross_seed_task_source", "source_key"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    source_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    source_downloader_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    source_torrent_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    source_torrent_name: Mapped[str] = mapped_column(Text(), nullable=False)
-    source_save_path: Mapped[str] = mapped_column(Text(), nullable=False)
-    source_group: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    content_fingerprint: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # ---- 作用域：任务绑定「扫描哪些下载器 + 过滤条件」，不再绑定单个种子 ----
+    source_downloader_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # 结构见 backend.app.domain.cross_seed_filter.SourceFilter.to_payload()
+    source_filters: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # 单批派发上限（0=不限）、单批 ADD 上限、单批名称召回预算
+    max_sources_per_run: Mapped[int] = mapped_column(Integer(), nullable=False, default=2000)
+    max_adds_per_run: Mapped[int] = mapped_column(Integer(), nullable=False, default=50)
+    max_name_search_per_run: Mapped[int] = mapped_column(Integer(), nullable=False, default=20)
+    # 该源已在目标站辅种成功则跳过；首次批次强制全量，之后只跑新增
+    skip_seeded_sites: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+    only_new_since_last_run: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
     recall_strategy: Mapped[str] = mapped_column(
         String(16), nullable=False, default=CrossSeedRecallStrategy.AUTO.value
     )
@@ -2553,6 +2595,146 @@ class CrossSeedTask(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
 
 
+class CrossSeedBatch(Base):
+    """一条作用域任务的单次执行批次。
+
+    计划任务不再「一次运行 = 一个源种子」：一个调度窗口产生一条批次，批次
+    负责扫描范围内源、按预算逐片派发子运行，最后聚合结果。窗口唯一索引建在
+    这里，重启后重复枚举同一窗口会撞键并复用同一条批次。
+    """
+
+    __tablename__ = "cross_seed_batch"
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_CROSS_SEED_BATCH_STATUS_SQL})", name="ck_cross_seed_batch_status"
+        ),
+        CheckConstraint(
+            f"phase IN ({_CROSS_SEED_BATCH_PHASE_SQL})", name="ck_cross_seed_batch_phase"
+        ),
+        CheckConstraint(
+            f"trigger_kind IN ({_CROSS_SEED_RUN_TRIGGER_SQL})", name="ck_cross_seed_batch_trigger"
+        ),
+        UniqueConstraint("idempotency_key", name="uq_cross_seed_batch_idempotency"),
+        Index(
+            "uq_cross_seed_batch_window",
+            "task_id",
+            "schedule_window_start",
+            unique=True,
+            sqlite_where=text("schedule_window_start IS NOT NULL"),
+        ),
+        Index("ix_cross_seed_batch_queue", "status", "finished_at", "claimed_at"),
+        Index("ix_cross_seed_batch_task", "task_id", "started_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    task_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("cross_seed_task.id", ondelete="SET NULL"), nullable=True
+    )
+    trigger_label: Mapped[str] = mapped_column(String(255), nullable=False)
+    trigger_kind: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=CrossSeedRunTrigger.SCHEDULE.value
+    )
+    schedule_window_start: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    schedule_window_end: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    catch_up_windows: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    status: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=CrossSeedBatchStatus.RUNNING.value
+    )
+    phase: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=CrossSeedBatchPhase.SCAN.value
+    )
+    dry_run: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    # 作用域快照：任务被删除后批次详情仍然能说清「扫了哪些下载器、去哪些站」。
+    downloader_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    target_sites: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # 聚合统计：scanned/matched/filtered/dispatched/added/existed/failed/pending
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # skip_reasons：{"NO_FILTER_MATCH": 6800, "ALREADY_SEEDED": 120, ...}
+    skip_reasons: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False, default=dict)
+    # 断点续派：已派发到的最后一个 source_key（按 source_key 升序推进）。
+    cursor: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    result: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class CrossSeedBatchItem(Base):
+    """批次内单个源种子的处置留痕。
+
+    批次详情要能回答「扫到 7169 个，为什么只派发了 320 个」——每条源在扫描
+    阶段就落一行（PENDING 或 SKIPPED + 原因），派发与收尾只改状态。按任务只
+    保留最近若干批，其余批次只留 ``stats`` / ``skip_reasons``。
+    """
+
+    __tablename__ = "cross_seed_batch_item"
+    __table_args__ = (
+        CheckConstraint(
+            f"state IN ({_CROSS_SEED_BATCH_ITEM_STATE_SQL})", name="ck_cross_seed_batch_item_state"
+        ),
+        CheckConstraint(
+            f"skip_reason IN ({_CROSS_SEED_BATCH_ITEM_REASON_SQL})",
+            name="ck_cross_seed_batch_item_reason",
+        ),
+        Index("ix_cross_seed_batch_item_state", "batch_id", "state"),
+    )
+
+    batch_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("cross_seed_batch.id", ondelete="CASCADE"), primary_key=True
+    )
+    source_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_name: Mapped[str] = mapped_column(Text(), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger(), nullable=False, default=0)
+    state: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=CrossSeedBatchItemState.PENDING.value
+    )
+    skip_reason: Mapped[str] = mapped_column(
+        String(24), nullable=False, default=CrossSeedBatchItemReason.NONE.value
+    )
+    skip_detail: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class CrossSeedSourceState(Base):
+    """「某源已在某站辅种成功」的账本。
+
+    没有它，每轮增量都会被同一批源反复召回：一个源在 A 站已经 ADD 成功，
+    下一轮只要过滤器还命中就又会去搜一次 A 站，白烧站点预算。执行收尾时
+    upsert，派发时据此跳过；用户新增站点后，该源在新站点上没有记录，会
+    自动重新进入候选。
+    """
+
+    __tablename__ = "cross_seed_source_state"
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_CROSS_SEED_SOURCE_STATE_SQL})",
+            name="ck_cross_seed_source_state_status",
+        ),
+        Index("ix_cross_seed_source_state_status", "status", "last_attempt_at"),
+    )
+
+    source_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_site_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(
+        String(12), nullable=False, default=CrossSeedSourceStateStatus.ADDED.value
+    )
+    attempts: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    first_added_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_attempt_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utc_now
+    )
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
 class CrossSeedRun(Base):
     """一次辅种执行记录；手动与计划任务共用同一账本。"""
 
@@ -2575,17 +2757,11 @@ class CrossSeedRun(Base):
             name="ck_cross_seed_run_trigger",
         ),
         UniqueConstraint("idempotency_key", name="uq_cross_seed_run_idempotency"),
-        # 一条运行最多代表一个窗口区间；重启后重复枚举同一个窗口会撞这个索引，
-        # 保证补跑幂等。手动运行 schedule_window_start 为空，不参与约束。
-        Index(
-            "uq_cross_seed_run_window",
-            "task_id",
-            "schedule_window_start",
-            unique=True,
-            sqlite_where=text("schedule_window_start IS NOT NULL"),
-        ),
+        # 窗口去重已上移到 cross_seed_batch：一条批次代表一个窗口，批次下挂
+        # N 条逐源运行，运行级窗口字段只做记录，不再参与唯一约束。
         Index("ix_cross_seed_run_started", "started_at"),
         Index("ix_cross_seed_run_task", "task_id", "started_at"),
+        Index("ix_cross_seed_run_batch", "batch_id"),
         Index("ix_cross_seed_run_result", "result", "error_code"),
         # 后台执行的取件队列：status=RUNNING 且未完成、未被认领的记录。
         Index("ix_cross_seed_run_queue", "status", "finished_at", "claimed_at"),
@@ -2595,6 +2771,10 @@ class CrossSeedRun(Base):
     task_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("cross_seed_task.id", ondelete="SET NULL"), nullable=True
     )
+    # 所属批次；手动单种子辅种没有批次，保持为空。批次只随任务删除保留、
+    # 不单独删除，因此这里只建普通索引不建外键（SQLite 加外键要重建整表，
+    # 会丢掉既有 CHECK 约束）。
+    batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source: Mapped[str] = mapped_column(String(12), nullable=False)
     trigger_label: Mapped[str] = mapped_column(String(255), nullable=False)
     source_key: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -2625,6 +2805,9 @@ class CrossSeedRun(Base):
     claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # True 表示候选还没生成，driver 需要先按任务配置跑一次三层召回。
     needs_plan: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    # 批次派发时扣减名称召回预算的结果：False 表示本轮只走已知映射 + pieces-hash，
+    # 不再为这个源发起站点关键词搜索。
+    allow_name_search: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)

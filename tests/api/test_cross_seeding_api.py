@@ -13,7 +13,7 @@ from backend.app.config import AppSettings
 from backend.app.main import create_app
 
 
-def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
+def test_cross_seeding_api_task_and_batch_skeleton(tmp_path: Path) -> None:
     settings = AppSettings(
         config_dir=(tmp_path / "config").resolve(),
         data_dir=(tmp_path / "data").resolve(),
@@ -33,14 +33,27 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert sources.status_code == 200
         assert sources.json() == []
 
+        facets = client.get("/api/v1/cross-seeding/sources/facets")
+        assert facets.status_code == 200
+        assert facets.json() == {"total": 0, "tags": [], "categories": [], "paths": []}
+
+        scope = client.post(
+            "/api/v1/cross-seeding/tasks/scope-preview",
+            json={
+                "source_downloader_ids": ["downloader-a"],
+                "source_filters": {"tags": ["保种"]},
+            },
+        )
+        assert scope.status_code == 200
+        assert scope.json()["matched"] == 0
+        assert scope.json()["samples"] == []
+
         created = client.post(
             "/api/v1/cross-seeding/tasks",
             json={
                 "name": "电影A跨站辅种",
-                "source_downloader_id": "downloader-a",
-                "source_torrent_hash": "a" * 40,
-                "source_torrent_name": "Movie.A.2024.1080p",
-                "source_save_path": "/downloads/Movie.A.2024",
+                "source_downloader_ids": ["downloader-a"],
+                "source_filters": {"tags": ["保种"]},
                 "target_sites": ["mteam", "ubits"],
                 "recall_strategy": "PIECES_FIRST",
                 "schedule_mode": "CRON",
@@ -51,7 +64,28 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert created.status_code == 201
         task = created.json()
         assert task["version"] == 1
-        assert task["source_key"]
+        assert task["source_downloader_ids"] == ["downloader-a"]
+        assert task["filter_summary"] == ["标签任一：保种"]
+        assert task["max_adds_per_run"] == 50
+
+        # 过滤器写错必须是稳定错误码，而不是笼统的 422
+        bad_filter = client.post(
+            "/api/v1/cross-seeding/tasks",
+            json={
+                "name": "坏过滤",
+                "source_downloader_ids": ["downloader-a"],
+                "source_filters": {"tags": {"mode": "MAYBE", "values": []}},
+                "target_sites": ["mteam"],
+            },
+        )
+        assert bad_filter.status_code == 422
+        assert bad_filter.json()["code"] == "CROSS_SEED_FILTER_INVALID"
+
+        empty_scope = client.post(
+            "/api/v1/cross-seeding/tasks",
+            json={"name": "空范围", "source_downloader_ids": [], "target_sites": ["mteam"]},
+        )
+        assert empty_scope.status_code == 422
 
         listing = client.get("/api/v1/cross-seeding/tasks")
         assert listing.status_code == 200
@@ -60,7 +94,7 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         updated = client.put(
             f"/api/v1/cross-seeding/tasks/{task['id']}",
             headers={"If-Match": "1"},
-            json={"name": "电影A辅种计划", "dry_run": False},
+            json={"name": "电影A辅种计划", "dry_run": False, "max_adds_per_run": 5},
         )
         assert updated.status_code == 200
         assert updated.json()["version"] == 2
@@ -70,6 +104,8 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert updated.json()["schedule_mode"] == "CRON"
         assert updated.json()["cron_expression"] == "0 4 * * *"
         assert updated.json()["dry_run"] is False
+        assert updated.json()["max_adds_per_run"] == 5
+        assert updated.json()["source_filters"]["tags"]["values"] == ["保种"]
 
         conflict = client.put(
             f"/api/v1/cross-seeding/tasks/{task['id']}",
@@ -92,35 +128,45 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert paused.json()["cron_expression"] == "0 4 * * *"
         assert paused.json()["dry_run"] is False
 
-        # 立即执行只入队：202 + run_id 立即返回，真实 ADD 交给后台 driver。
-        # 这样前端不会再因为几十 GB 的 Piece 校验超时而重复点击。
+        # 立即执行只入队一条批次：202 + batch_id 立即返回，扫描/召回/ADD 交给 driver。
         started = client.post(f"/api/v1/cross-seeding/tasks/{task['id']}/run")
         assert started.status_code == 202
         queued = started.json()
-        assert queued["run_id"]
+        assert queued["batch_id"]
         assert queued["status"] == "RUNNING"
-        assert queued["result"] is None
 
-        # 同一分钟内重复点击合并到同一运行记录，不会重复入队
+        # 同一分钟内重复点击合并到同一批次，不会重复入队
         again = client.post(f"/api/v1/cross-seeding/tasks/{task['id']}/run")
         assert again.status_code == 202
-        assert again.json()["run_id"] == queued["run_id"]
+        assert again.json()["batch_id"] == queued["batch_id"]
 
-        run_detail = client.get(f"/api/v1/cross-seeding/runs/{queued['run_id']}")
-        assert run_detail.status_code == 200
-        assert run_detail.json()["task_id"] == task["id"]
-        assert run_detail.json()["source"] == "TASK"
-        assert run_detail.json()["status"] in {"RUNNING", "COMPLETED"}
+        batch = client.get(f"/api/v1/cross-seeding/batches/{queued['batch_id']}")
+        assert batch.status_code == 200
+        body = batch.json()
+        assert body["task_id"] == task["id"]
+        assert body["phase"] == "SCAN"
+        assert body["runs"] == []
+        assert body["item_total"] == 0
+
+        batches = client.get("/api/v1/cross-seeding/batches")
+        assert batches.status_code == 200
+        assert batches.json()["total"] == 1
+        assert (
+            client.get("/api/v1/cross-seeding/batches", params={"task_id": "no-such-task"}).json()[
+                "total"
+            ]
+            == 0
+        )
+
+        assert client.get(f"/api/v1/cross-seeding/batches/{queued['batch_id']}").status_code == 200
+        assert client.get("/api/v1/cross-seeding/batches/no-such-batch").json()["code"] == (
+            "CROSS_SEED_BATCH_NOT_FOUND"
+        )
 
         runs = client.get("/api/v1/cross-seeding/runs")
         assert runs.status_code == 200
-        assert runs.json()["total"] == 1
-
-        by_task = client.get("/api/v1/cross-seeding/runs", params={"task_id": task["id"]})
-        assert by_task.status_code == 200
-        assert by_task.json()["total"] == 1
-        other_task = client.get("/api/v1/cross-seeding/runs", params={"task_id": "no-such-task"})
-        assert other_task.json()["total"] == 0
+        # 子运行由 driver 扫描派发时才创建
+        assert runs.json()["total"] == 0
 
         cleared = client.post("/api/v1/cross-seeding/cache/clear")
         assert cleared.status_code == 200
@@ -128,7 +174,7 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
 
         preview = client.post(
             "/api/v1/cross-seeding/preview",
-            json={"source_key": task["source_key"], "target_sites": ["mteam"]},
+            json={"source_key": "missing-key", "target_sites": ["mteam"]},
         )
         assert preview.status_code == 422
         assert preview.json()["code"] == "CROSS_SEED_PLAN_INVALID"
@@ -137,7 +183,7 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert execute.status_code == 422
         assert execute.json()["code"] == "CROSS_SEED_PLAN_INVALID"
 
-        # 删除同样要求 If-Match，且不能让历史执行记录一起消失
+        # 删除同样要求 If-Match，且不能让历史批次一起消失
         no_match = client.delete(f"/api/v1/cross-seeding/tasks/{task['id']}")
         assert no_match.status_code == 428
         assert no_match.json()["code"] == "CROSS_SEED_VERSION_CONFLICT"
@@ -149,10 +195,10 @@ def test_cross_seeding_api_task_and_run_skeleton(tmp_path: Path) -> None:
         assert deleted.json() == {"deleted": True, "id": task["id"]}
 
         assert client.get("/api/v1/cross-seeding/tasks").json()["total"] == 0
-        runs_after = client.get("/api/v1/cross-seeding/runs")
-        assert runs_after.status_code == 200
-        assert runs_after.json()["total"] == 1
-        assert runs_after.json()["items"][0]["task_id"] is None
+        batches_after = client.get("/api/v1/cross-seeding/batches")
+        assert batches_after.status_code == 200
+        assert batches_after.json()["total"] == 1
+        assert batches_after.json()["items"][0]["task_id"] is None
 
 
 def test_cross_seeding_index_settings_api(tmp_path: Path) -> None:

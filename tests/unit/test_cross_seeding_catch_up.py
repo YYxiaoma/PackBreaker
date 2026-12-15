@@ -26,7 +26,7 @@ from backend.app.infrastructure.persistence.database import (
     create_session_factory,
     create_sqlite_engine,
 )
-from backend.app.infrastructure.persistence.models import CrossSeedRun, CrossSeedTask
+from backend.app.infrastructure.persistence.models import CrossSeedBatch, CrossSeedTask
 
 _ANCHOR = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
 
@@ -44,11 +44,7 @@ def _service(factory: sessionmaker[Session]) -> CrossSeedService:
 def _task_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "name": "电影B辅种",
-        "source_key": "k1",
-        "source_downloader_id": "downloader-a",
-        "source_torrent_hash": "a" * 40,
-        "source_torrent_name": "Movie.B.2024.1080p",
-        "source_save_path": "/downloads/Movie.B.2024",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "recall_strategy": "AUTO",
         "schedule_mode": "INTERVAL",
@@ -77,9 +73,13 @@ def _rewind(
         session.commit()
 
 
-def _runs(factory: sessionmaker[Session]) -> list[CrossSeedRun]:
+def _runs(factory: sessionmaker[Session]) -> list[CrossSeedBatch]:
+    """一个调度窗口一条批次；批次详情才是逐源运行。"""
+
     with factory() as session:
-        return list(session.scalars(select(CrossSeedRun).order_by(CrossSeedRun.started_at)).all())
+        return list(
+            session.scalars(select(CrossSeedBatch).order_by(CrossSeedBatch.started_at)).all()
+        )
 
 
 def test_single_merges_missed_windows_and_reports_dropped(tmp_path: Path) -> None:

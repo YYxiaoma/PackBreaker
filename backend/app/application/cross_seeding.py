@@ -2,10 +2,14 @@
 
 提供计划任务 CRUD、执行记录查询、统计卡片、源种子扫描与候选预览。
 
-实际的外部写（下载器 ADD）不在这里同步执行：手动执行、计划任务立即执行与
-失败重试都只往 ``cross_seed_run`` 落一条待执行的运行记录并立即返回，
-由 ``CrossSeedDriver`` 在后台认领并推进。这样 202 的语义才是真的，
-前端也不会因为几十 GB 的 Piece 校验而超时。
+计划任务是**作用域型**的：绑定「扫描哪些下载器 + 过滤条件 + 目标站点 + 预算」，
+每个调度窗口产生一条批次（``cross_seed_batch``），批次扫描范围内源、按预算
+逐片派发子运行（``cross_seed_run``，仍然是一个源种子一次执行），最后聚合结果。
+手动「单种子辅种」保留为即时执行入口，不建批次。
+
+实际的外部写（下载器 ADD）不在这里同步执行：所有执行都只往 ``cross_seed_run``
+落一条待执行的运行记录并立即返回，由 ``CrossSeedDriver`` 在后台认领并推进。
+这样 202 的语义才是真的，前端也不会因为几十 GB 的 Piece 校验而超时。
 """
 
 from __future__ import annotations
@@ -13,17 +17,25 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.application.cross_seeding_execution import CrossSeedExecutionService
 from backend.app.application.cross_seeding_matching import CrossSeedMatchingService
-from backend.app.application.cross_seeding_sources import CrossSeedSourceScanner
+from backend.app.application.cross_seeding_sources import CrossSeedSourceScanner, ScanOutcome
 from backend.app.application.errors import ApplicationError
+from backend.app.domain.cross_seed_filter import SourceFilter
 from backend.app.domain.cross_seeding import (
+    DEFAULT_MAX_ADDS_PER_RUN,
+    DEFAULT_MAX_NAME_SEARCH_PER_RUN,
+    DEFAULT_MAX_SOURCES_PER_RUN,
+    DEFAULT_ONLY_NEW_SINCE_LAST_RUN,
+    CrossSeedBatchItemReason,
+    CrossSeedBatchItemState,
+    CrossSeedBatchPhase,
+    CrossSeedBatchStatus,
     CrossSeedCandidateStatus,
     CrossSeedCatchUpMode,
     CrossSeedRecallStrategy,
@@ -32,6 +44,7 @@ from backend.app.domain.cross_seeding import (
     CrossSeedRunStatus,
     CrossSeedRunTrigger,
     CrossSeedScheduleMode,
+    CrossSeedSourceStateStatus,
     CrossSeedTaskStatus,
     next_schedule_at,
     scan_schedule_windows,
@@ -39,10 +52,13 @@ from backend.app.domain.cross_seeding import (
 )
 from backend.app.infrastructure.persistence.database import begin_immediate_write
 from backend.app.infrastructure.persistence.models import (
+    CrossSeedBatch,
+    CrossSeedBatchItem,
     CrossSeedCandidate,
     CrossSeedRun,
     CrossSeedScanJob,
     CrossSeedSource,
+    CrossSeedSourceState,
     CrossSeedTask,
     new_uuid,
     utc_now,
@@ -55,6 +71,11 @@ if TYPE_CHECKING:
 # 预览计划只用于把 preview 与 execute 串起来，超过上限后最旧的计划自然失效，
 # 避免长期运行时无限增长。
 _MAX_PLANS = 50
+# 单次 tick 最多派发多少个源：批次可以跨 tick 推进，但一次建几千条子运行会把
+# 执行队列一次塞满，反而拖慢「手动立即执行」。
+_DEFAULT_DISPATCH_LIMIT = 100
+# 每个任务保留最近多少个批次的明细；更老的批次只留聚合统计。
+_BATCH_ITEM_RETENTION = 10
 
 logger = logging.getLogger("packbreaker.cross_seeding")
 
@@ -64,6 +85,24 @@ def _invalid(detail: str) -> ApplicationError:
         code="CROSS_SEED_PLAN_INVALID",
         status=422,
         title="辅种计划参数无效",
+        detail=detail,
+    )
+
+
+def _filter_invalid(detail: str) -> ApplicationError:
+    return ApplicationError(
+        code="CROSS_SEED_FILTER_INVALID",
+        status=422,
+        title="辅种过滤条件无效",
+        detail=detail,
+    )
+
+
+def _scope_empty(detail: str) -> ApplicationError:
+    return ApplicationError(
+        code="CROSS_SEED_SCOPE_EMPTY",
+        status=422,
+        title="辅种范围为空",
         detail=detail,
     )
 
@@ -92,6 +131,15 @@ def _scan_not_found() -> ApplicationError:
         status=404,
         title="扫描任务不存在",
         detail="指定的扫描任务不存在或已被清理",
+    )
+
+
+def _batch_not_found() -> ApplicationError:
+    return ApplicationError(
+        code="CROSS_SEED_BATCH_NOT_FOUND",
+        status=404,
+        title="执行批次不存在",
+        detail="指定的批次不存在或已被清理",
     )
 
 
@@ -157,15 +205,30 @@ def _bounded_int(value: Any, *, default: int, low: int, high: int, field: str) -
     return number
 
 
-def _source_key(payload: dict[str, Any]) -> str:
-    explicit = str(payload.get("source_key") or "").strip()
-    if explicit:
-        return explicit[:64]
-    downloader_id = str(payload.get("source_downloader_id") or "").strip()
-    torrent_hash = str(payload.get("source_torrent_hash") or "").strip().lower()
-    if not downloader_id or not torrent_hash:
-        raise _invalid("缺少源下载器或源种子 hash")
-    return sha256(f"{downloader_id}:{torrent_hash}".encode()).hexdigest()[:32]
+def _filter_from_payload(payload: Any) -> SourceFilter:
+    """把请求体里的过滤器收敛成领域对象；非法配置转成稳定错误码。"""
+
+    try:
+        return SourceFilter.from_payload(payload)
+    except ValueError as exc:
+        raise _filter_invalid(str(exc)) from exc
+
+
+def _downloader_ids(payload: Any) -> list[str]:
+    if isinstance(payload, str):
+        payload = [payload]
+    if not isinstance(payload, (list, tuple, set)):
+        raise _invalid("source_downloader_ids 必须是下载器 id 数组")
+    result: list[str] = []
+    for item in payload:
+        text = str(item or "").strip()
+        if text and text not in result:
+            result.append(text)
+    if not result:
+        raise _invalid("至少选择一个要扫描的下载器")
+    if len(result) > 32:
+        raise _invalid("最多选择 32 个下载器")
+    return result
 
 
 def _task_payload(
@@ -183,33 +246,21 @@ def _task_payload(
 
     base = current or {}
     result: dict[str, Any] = {}
-    simple_text = {
-        "name": ("name", 255),
-        "source_downloader_id": ("source_downloader_id", 36),
-        "source_torrent_hash": ("source_torrent_hash", 128),
-        "source_torrent_name": ("source_torrent_name", 4096),
-        "source_save_path": ("source_save_path", 4096),
-    }
-    for key, (column, limit) in simple_text.items():
-        if key not in payload and partial:
-            continue
-        value = payload.get(key)
-        if value is not None and len(str(value)) > limit:
-            raise _invalid(f"{key} 超出长度限制")
-        if value is not None:
-            result[column] = str(value)
-        elif not partial:
-            result[column] = ""
+    name = payload.get("name")
+    if name is not None or not partial:
+        text = str(name or "").strip()
+        if not text:
+            raise _invalid("请填写任务名")
+        if len(text) > 255:
+            raise _invalid("name 超出长度限制")
+        result["name"] = text
 
-    if "source_key" in payload or not partial:
-        result["source_key"] = _source_key(payload)
+    if "source_downloader_ids" in payload or not partial:
+        result["source_downloader_ids"] = _downloader_ids(payload.get("source_downloader_ids"))
 
-    for key in ("source_group", "content_fingerprint"):
-        if key in payload or not partial:
-            value = payload.get(key) or {}
-            if not isinstance(value, dict):
-                raise _invalid(f"{key} 必须是对象")
-            result[key] = value
+    if "source_filters" in payload or not partial:
+        source_filter = _filter_from_payload(payload.get("source_filters") or {})
+        result["source_filters"] = source_filter.to_payload()
 
     if "target_sites" in payload or not partial:
         sites = payload.get("target_sites") or []
@@ -227,6 +278,45 @@ def _task_payload(
             CrossSeedRecallStrategy,
             "recall_strategy",
         ).value
+
+    # 预算字段：0 表示「不限」（仅 max_sources 允许 0）
+    if "max_sources_per_run" in payload:
+        result["max_sources_per_run"] = _bounded_int(
+            payload.get("max_sources_per_run"),
+            default=DEFAULT_MAX_SOURCES_PER_RUN,
+            low=0,
+            high=20000,
+            field="max_sources_per_run",
+        )
+    elif not partial:
+        result["max_sources_per_run"] = DEFAULT_MAX_SOURCES_PER_RUN
+    if "max_adds_per_run" in payload:
+        result["max_adds_per_run"] = _bounded_int(
+            payload.get("max_adds_per_run"),
+            default=DEFAULT_MAX_ADDS_PER_RUN,
+            low=1,
+            high=500,
+            field="max_adds_per_run",
+        )
+    elif not partial:
+        result["max_adds_per_run"] = DEFAULT_MAX_ADDS_PER_RUN
+    if "max_name_search_per_run" in payload:
+        result["max_name_search_per_run"] = _bounded_int(
+            payload.get("max_name_search_per_run"),
+            default=DEFAULT_MAX_NAME_SEARCH_PER_RUN,
+            low=0,
+            high=500,
+            field="max_name_search_per_run",
+        )
+    elif not partial:
+        result["max_name_search_per_run"] = DEFAULT_MAX_NAME_SEARCH_PER_RUN
+
+    if "skip_seeded_sites" in payload or not partial:
+        result["skip_seeded_sites"] = bool(payload.get("skip_seeded_sites", True))
+    if "only_new_since_last_run" in payload or not partial:
+        result["only_new_since_last_run"] = bool(
+            payload.get("only_new_since_last_run", DEFAULT_ONLY_NEW_SINCE_LAST_RUN)
+        )
 
     schedule_explicit = "schedule_mode" in payload or not partial
     schedule = _enum(
@@ -314,16 +404,21 @@ def _task_payload(
 
 
 def _task_view(row: CrossSeedTask) -> dict[str, Any]:
+    try:
+        filter_summary = _filter_from_payload(row.source_filters).describe()
+    except ApplicationError:
+        filter_summary = ["过滤条件无法解析"]
     return {
         "id": row.id,
         "name": row.name,
-        "source_key": row.source_key,
-        "source_downloader_id": row.source_downloader_id,
-        "source_torrent_hash": row.source_torrent_hash,
-        "source_torrent_name": row.source_torrent_name,
-        "source_save_path": row.source_save_path,
-        "source_group": row.source_group,
-        "content_fingerprint": row.content_fingerprint,
+        "source_downloader_ids": list(row.source_downloader_ids or []),
+        "source_filters": dict(row.source_filters or {}),
+        "filter_summary": filter_summary,
+        "max_sources_per_run": int(row.max_sources_per_run or 0),
+        "max_adds_per_run": int(row.max_adds_per_run or 0),
+        "max_name_search_per_run": int(row.max_name_search_per_run or 0),
+        "skip_seeded_sites": bool(row.skip_seeded_sites),
+        "only_new_since_last_run": bool(row.only_new_since_last_run),
         "recall_strategy": row.recall_strategy,
         "target_sites": row.target_sites,
         "schedule_mode": row.schedule_mode,
@@ -350,6 +445,7 @@ def _run_view(row: CrossSeedRun) -> dict[str, Any]:
     return {
         "id": row.id,
         "task_id": row.task_id,
+        "batch_id": row.batch_id,
         "source": row.source,
         "trigger_label": row.trigger_label,
         "trigger_kind": row.trigger_kind,
@@ -367,6 +463,7 @@ def _run_view(row: CrossSeedRun) -> dict[str, Any]:
         "error_detail": row.error_detail,
         "duration_ms": row.duration_ms,
         "torrent_hash": row.torrent_hash,
+        "allow_name_search": bool(row.allow_name_search),
         "started_at": row.started_at,
         "finished_at": row.finished_at,
     }
@@ -386,7 +483,10 @@ def _source_view(row: CrossSeedSource) -> dict[str, Any]:
         "seeded_sites": list(row.seeded_sites or []),
         "status": row.status,
         "member_count": int(row.member_count or 1),
+        "member_downloaders": list(row.member_downloaders or []),
+        "torrent_hashes": list(row.torrent_hashes or []),
         "fingerprint": dict(row.fingerprint or {}),
+        "first_seen_at": row.first_seen_at,
     }
 
 
@@ -395,6 +495,7 @@ def _scan_view(row: CrossSeedScanJob) -> dict[str, Any]:
         "scan_id": row.id,
         "status": row.status,
         "trigger_label": row.trigger_label,
+        "downloader_ids": list(row.downloader_ids or []),
         "scanned": int(row.scanned_count or 0),
         "added": int(row.added_count or 0),
         "removed": int(row.removed_count or 0),
@@ -407,29 +508,41 @@ def _scan_view(row: CrossSeedScanJob) -> dict[str, Any]:
     }
 
 
-def _source_from_task(task: dict[str, Any]) -> dict[str, Any]:
-    """源种子不在扫描表里时，用计划任务自身携带的字段还原执行所需上下文。
-
-    任务创建时保存了下载器、保存路径、种子名与内容指纹，足够驱动召回与
-    ADD；这样即使数据库被重建或源种子被移出下载器，计划任务仍然可执行。
-    """
-
-    fingerprint = dict(task.get("content_fingerprint") or {})
-    group = dict(task.get("source_group") or {})
+def _batch_view(row: CrossSeedBatch, stats: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
-        "source_key": str(task.get("source_key") or ""),
-        "downloader_id": str(task.get("source_downloader_id") or ""),
-        "downloader_name": None,
-        "torrent_hash": str(task.get("source_torrent_hash") or ""),
-        "site_key": group.get("site_key"),
-        "name": str(task.get("source_torrent_name") or ""),
-        "size_bytes": int(fingerprint.get("total_size") or 0),
-        "save_path": str(task.get("source_save_path") or ""),
-        "strategies": [],
-        "seeded_sites": [],
-        "status": "TASK",
-        "member_count": int(group.get("member_count") or 1),
-        "fingerprint": fingerprint,
+        "id": row.id,
+        "task_id": row.task_id,
+        "trigger_label": row.trigger_label,
+        "trigger_kind": row.trigger_kind,
+        "schedule_window_start": row.schedule_window_start,
+        "schedule_window_end": row.schedule_window_end,
+        "catch_up_windows": int(row.catch_up_windows or 1),
+        "status": row.status,
+        "phase": row.phase,
+        "dry_run": bool(row.dry_run),
+        "downloader_ids": list(row.downloader_ids or []),
+        "target_sites": list(row.target_sites or []),
+        "stats": dict(stats if stats is not None else (row.stats or {})),
+        "skip_reasons": dict(row.skip_reasons or {}),
+        "result": row.result,
+        "error_code": row.error_code,
+        "error_detail": row.error_detail,
+        "started_at": row.started_at,
+        "finished_at": row.finished_at,
+        "created_at": row.created_at,
+    }
+
+
+def _batch_item_view(row: CrossSeedBatchItem) -> dict[str, Any]:
+    return {
+        "source_key": row.source_key,
+        "source_name": row.source_name,
+        "size_bytes": int(row.size_bytes or 0),
+        "state": row.state,
+        "skip_reason": row.skip_reason,
+        "skip_detail": row.skip_detail,
+        "run_id": row.run_id,
+        "updated_at": row.updated_at,
     }
 
 
@@ -445,11 +558,13 @@ class CrossSeedService:
         sample_pieces: int = 0,
         timezone: str = "Asia/Shanghai",
         hash_index: Any | None = None,
+        dispatch_limit: int = _DEFAULT_DISPATCH_LIMIT,
     ) -> None:
         self._session_factory = session_factory
         self._timezone = timezone
         self._downloader_service = downloader_service
         self._hash_index = hash_index
+        self._dispatch_limit = max(1, int(dispatch_limit))
         self._scanner = (
             CrossSeedSourceScanner(downloader_service, max_export=max_export)
             if downloader_service is not None
@@ -473,6 +588,10 @@ class CrossSeedService:
             else None
         )
         self._plans: dict[str, dict[str, Any]] = {}
+
+    # ------------------------------------------------------------------
+    # 统计
+    # ------------------------------------------------------------------
 
     def summary(self) -> dict[str, Any]:
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -550,6 +669,10 @@ class CrossSeedService:
         )
         return (count or 0) > 0
 
+    # ------------------------------------------------------------------
+    # 源种子
+    # ------------------------------------------------------------------
+
     def list_sources(self, *, keyword: str = "") -> list[dict[str, Any]]:
         needle = keyword.strip().casefold()
         query = select(CrossSeedSource)
@@ -565,25 +688,78 @@ class CrossSeedService:
         with self._session_factory() as session:
             return [_source_view(row) for row in session.scalars(query).all()]
 
-    async def scan_sources(self) -> dict[str, Any]:
+    async def facets(self, *, downloader_ids: list[str] | None = None) -> dict[str, Any]:
+        """给前端选过滤条件用的候选值：标签、分类、目录。
+
+        直接读下载器当前列表，而不是读扫描结果 —— 扫描只保留「已通过过滤器」的
+        源，用它反推候选值会形成鸡生蛋：第一次配置时什么都选不到。
+        """
+
+        if self._downloader_service is None:
+            raise _invalid("未配置下载器服务，无法读取过滤候选值")
+        wanted = {str(item) for item in (downloader_ids or []) if str(item)}
+        tags: dict[str, int] = {}
+        categories: dict[str, int] = {}
+        paths: dict[str, int] = {}
+        total = 0
+        for view in self._downloader_service.list_downloaders():
+            if not view.enabled:
+                continue
+            if wanted and view.id not in wanted:
+                continue
+            try:
+                torrents = await self._downloader_service.list_all_torrents(view.id)
+            except Exception:  # noqa: BLE001 - 单台不可用不影响其它下载器的候选值
+                continue
+            for torrent in torrents:
+                total += 1
+                for tag in torrent.tags or ():
+                    text = str(tag).strip()
+                    if text:
+                        tags[text] = tags.get(text, 0) + 1
+                if torrent.category:
+                    categories[str(torrent.category)] = categories.get(str(torrent.category), 0) + 1
+                path = str(torrent.save_path or "").strip()
+                if path:
+                    paths[path] = paths.get(path, 0) + 1
+        return {
+            "total": total,
+            "tags": _sorted_facets(tags),
+            "categories": _sorted_facets(categories),
+            "paths": _sorted_facets(paths, limit=200),
+        }
+
+    # ------------------------------------------------------------------
+    # 扫描（手动）
+    # ------------------------------------------------------------------
+
+    async def scan_sources(self, *, downloader_ids: list[str] | None = None) -> dict[str, Any]:
         """同步扫描；HTTP 入口改为 ``enqueue_scan`` + 轮询，这里留给内部与测试。"""
 
         if self._scanner is None:
             return {"accepted": False, "scanned": 0, "message": "未配置下载器服务"}
-        scanned = await self._scanner.scan()
-        stats = self._store_sources(scanned)
+        outcome = await self._scanner.scan_with_stats(downloader_ids=downloader_ids)
+        stats = self._store_sources(
+            outcome.items, scope_downloader_ids=list(outcome.downloader_ids)
+        )
         return {
             "accepted": True,
             "scanned": int(stats["total"]),
             "message": f"已扫描 {stats['total']} 组可辅种源种子",
         }
 
-    def enqueue_scan(self, *, trigger_label: str = "手动扫描") -> dict[str, Any]:
+    def enqueue_scan(
+        self,
+        *,
+        trigger_label: str = "手动扫描",
+        downloader_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         """把扫描排进后台队列；已有排队或执行中的扫描时复用同一条记录。"""
 
         if self._scanner is None:
             raise _invalid("未配置下载器服务，无法扫描源种子")
         now = utc_now()
+        scope = [str(item) for item in (downloader_ids or []) if str(item)]
         with self._session_factory() as session:
             begin_immediate_write(session)
             existing = session.scalar(
@@ -605,6 +781,7 @@ class CrossSeedService:
                 id=new_uuid(),
                 status="PENDING",
                 trigger_label=trigger_label,
+                downloader_ids=scope,
                 created_at=now,
                 updated_at=now,
             )
@@ -672,9 +849,17 @@ class CrossSeedService:
                 error_code="CROSS_SEED_SCAN_UNAVAILABLE",
                 error_detail="未配置下载器服务",
             )
+        scope: list[str] = []
+        with self._session_factory() as session:
+            row = session.get(CrossSeedScanJob, scan_id)
+            if row is not None:
+                scope = list(row.downloader_ids or [])
         try:
-            scanned = await scanner.scan()
-            stats = self._store_sources(scanned)
+            outcome = await scanner.scan_with_stats(downloader_ids=scope)
+            stats = self._store_sources(
+                outcome.items,
+                scope_downloader_ids=list(outcome.downloader_ids) or scope,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - 扫描失败要收敛记录，不能一直 RUNNING
@@ -725,16 +910,31 @@ class CrossSeedService:
             session.refresh(row)
             return _scan_view(row)
 
-    def _store_sources(self, scanned: list[dict[str, Any]]) -> dict[str, int]:
-        """整表覆盖写：本轮仍在的源更新字段，消失的源删除。
+    def _store_sources(
+        self,
+        scanned: list[dict[str, Any]],
+        *,
+        scope_downloader_ids: list[str] | None = None,
+        prune: bool = True,
+    ) -> dict[str, int]:
+        """按**扫描范围**覆盖写：范围内仍在的源更新字段，范围内消失的源删除。
+
+        此前是整表覆盖写：任务 A 只扫下载器 1、任务 B 只扫下载器 2 时，后跑的
+        那轮会把另一台的源当成「已消失」删掉，预览与重试随即失效。现在只对本次
+        扫描真的读到的下载器做差集删除；``scope`` 为空（全部下载器）时保持旧行为。
 
         ``IGNORED`` / ``SELECTED`` 是人工标注，重扫只更新客观字段，
-        不覆盖这两个状态。
+        不覆盖这两个状态；``first_seen_at`` 是增量基线，同样只在首次入库时写入。
+
+        ``prune=False`` 用于**带过滤条件的扫描**：此时 ``scanned`` 只是过滤后的
+        子集，差集删除会把被过滤掉的源整批抹掉 —— 实际踩到过一次：带 hash 过滤
+        的干跑批次把 1247 个源删到只剩 1 个。带过滤的批次只 upsert、不删除。
         """
 
         now = utc_now()
         added = 0
         removed = 0
+        scope = [str(item) for item in (scope_downloader_ids or []) if str(item)]
         with self._session_factory() as session:
             begin_immediate_write(session)
             existing = {
@@ -749,7 +949,12 @@ class CrossSeedService:
                 row = existing.get(key)
                 if row is None:
                     added += 1
-                    row = CrossSeedSource(source_key=key, status="SCANNED", created_at=now)
+                    row = CrossSeedSource(
+                        source_key=key,
+                        status="SCANNED",
+                        first_seen_at=now,
+                        created_at=now,
+                    )
                     session.add(row)
                 if row.status not in {"IGNORED", "SELECTED"}:
                     row.status = str(item.get("status") or "SCANNED")
@@ -763,18 +968,28 @@ class CrossSeedService:
                 row.strategies = list(item.get("strategies") or [])
                 row.seeded_sites = list(item.get("seeded_sites") or [])
                 row.member_count = int(item.get("member_count") or 1)
+                row.member_downloaders = list(item.get("member_downloaders") or [])
+                row.torrent_hashes = list(item.get("torrent_hashes") or [])
                 row.fingerprint = dict(item.get("fingerprint") or {})
                 row.scanned_at = now
                 row.updated_at = now
             # 空结果多半是下载器临时不可用，不能据此清空源列表 —— 否则一次
             # 抖动就会让预览与「重试」全部失效。有结果时才做差集删除。
-            if seen:
+            if seen and prune:
                 for key, row in existing.items():
-                    if key not in seen:
-                        removed += 1
-                        session.delete(row)
+                    if key in seen:
+                        continue
+                    members = set(row.member_downloaders or []) or {row.downloader_id}
+                    if scope and not members & set(scope):
+                        continue
+                    removed += 1
+                    session.delete(row)
             session.commit()
         return {"total": len(seen), "added": added, "removed": removed}
+
+    # ------------------------------------------------------------------
+    # 计划任务
+    # ------------------------------------------------------------------
 
     def list_tasks(
         self,
@@ -887,10 +1102,12 @@ class CrossSeedService:
         )
 
     def delete_task(self, task_id: str, *, expected_version: int) -> dict[str, Any]:
-        """删除计划任务定义；历史执行记录保留，task_id 由外键置空。
+        """删除计划任务定义；历史批次与执行记录保留，task_id 由外键置空。
 
-        已入队的执行不会被这里取消：它们带着自己的运行上下文继续由 driver
-        收敛，避免「点了删除、后台却在 ADD 一半被掐断」留下半截 journal。
+        批次的作用域配置存在任务上，因此未完成的批次会以
+        ``CROSS_SEED_TASK_NOT_FOUND`` 收敛；但已经派发出去的子运行带着自己的
+        源与候选上下文，仍会跑完 —— 避免「点了删除、后台却在 ADD 一半被掐断」
+        留下半截 journal。
         """
 
         with self._session_factory() as session:
@@ -903,54 +1120,6 @@ class CrossSeedService:
             session.delete(row)
             session.commit()
         return {"deleted": True, "id": task_id}
-
-    async def run_task_now(self, task_id: str) -> dict[str, Any]:
-        """立即执行计划任务：只入队，召回与 ADD 由后台 driver 推进。
-
-        打开时同一任务的重复点击会落在同一分钟桶里，被幂等键合并，
-        不会重复建运行记录。
-        """
-
-        task = self.get_task(task_id)
-        if self._matching is None or self._execution is None:
-            raise _invalid("站点或下载器服务不可用，无法执行计划任务")
-        now = utc_now()
-        run_id, _, reused = self._persist_run(
-            plan=None,
-            task=task,
-            source=_source_from_task(task),
-            dry_run=bool(task["dry_run"]),
-            task_id=task["id"],
-            trigger_label=task["name"],
-            idempotency_key=f"task-run:{task['id']}:{now:%Y%m%d%H%M}",
-            needs_plan=True,
-            trigger_kind=CrossSeedRunTrigger.MANUAL.value,
-        )
-        with self._session_factory() as session:
-            begin_immediate_write(session)
-            task_row = session.get(CrossSeedTask, task_id)
-            if task_row is not None:
-                task_row.last_run_at = now
-                # 手动执行同样吃掉当前调度窗口：把锚点推到「现在」，
-                # 避免紧接着的补跑又把这一窗口算一遍。
-                task_row.last_window_at = now
-                task_row.next_run_at = _next_run_at_for(
-                    schedule_mode=task_row.schedule_mode,
-                    cron_expression=task_row.cron_expression,
-                    interval_minutes=task_row.interval_minutes,
-                    status=task_row.status,
-                    after=now,
-                    timezone=self._timezone,
-                )
-                task_row.updated_at = now
-                session.commit()
-        return {
-            "run_id": run_id,
-            "accepted": True,
-            "status": CrossSeedRunStatus.RUNNING.value,
-            "result": None,
-            "detail": "已入队，等待后台执行" if not reused else "该任务已在本分钟入队",
-        }
 
     def list_due_task_ids(self, *, now: datetime | None = None, limit: int = 10) -> tuple[str, ...]:
         """到点该触发的计划任务；``next_run_at`` 为空视为「尚未排期，立即排」."""
@@ -970,22 +1139,22 @@ class CrossSeedService:
             return tuple(str(item) for item in rows)
 
     def enqueue_scheduled_task(self, task_id: str, *, now: datetime | None = None) -> str | None:
-        """兼容包装：只入队一条运行，返回首个运行 id。"""
+        """兼容包装：只入队一条批次，返回首个批次 id。"""
 
-        run_ids = self.enqueue_scheduled_tasks(task_id, now=now, budget=1)
-        return run_ids[0] if run_ids else None
+        batch_ids = self.enqueue_scheduled_tasks(task_id, now=now, budget=1)
+        return batch_ids[0] if batch_ids else None
 
     def enqueue_scheduled_tasks(
         self, task_id: str, *, now: datetime | None = None, budget: int = 1
     ) -> tuple[str, ...]:
-        """把到点的计划任务入队，并按补跑策略展开停机跨过的窗口。
+        """把到点的计划任务入队为批次，并按补跑策略展开停机跨过的窗口。
 
-        返回实际新建（或已存在）的运行 id；空元组表示任务已暂停、已改为
-        手动或还没到点。``budget`` 是本轮允许入队的运行条数（全局背压），
+        返回实际新建（或已存在）的批次 id；空元组表示任务已暂停、已改为
+        手动或还没到点。``budget`` 是本轮允许入队的批次数（全局背压），
         ``PER_WINDOW`` 只入队预算内的窗口，未入队的窗口留给下个 tick。
 
         幂等性由窗口唯一索引与窗口级幂等键保证：重启后从同一个锚点重新
-        枚举，得到的窗口集合相同，重复入队会撞键并复用已有运行记录。
+        枚举，得到的窗口集合相同，重复入队会撞键并复用已有批次。
         """
 
         current = now or utc_now()
@@ -1024,27 +1193,21 @@ class CrossSeedService:
 
         last_window = task.get("last_window_at")
         anchor = last_window or due or current
-        source = _source_from_task(task)
-        run_ids: list[str] = []
+        batch_ids: list[str] = []
         new_last_window: datetime | None = last_window
         summary: dict[str, Any] | None = None
 
         if catch_up is CrossSeedCatchUpMode.NONE:
             # 历史行为：只补一条，幂等键沿用分钟桶。
-            run_id, _, _ = self._persist_run(
-                plan=None,
+            batch_id, _ = self._create_batch(
                 task=task,
-                source=source,
-                dry_run=bool(task["dry_run"]),
-                task_id=task["id"],
                 trigger_label=f"定时：{task['name']}",
-                idempotency_key=f"task-run:{task['id']}:{current:%Y%m%d%H%M}",
-                needs_plan=True,
                 trigger_kind=CrossSeedRunTrigger.SCHEDULE.value,
+                idempotency_key=f"task-run:{task['id']}:{current:%Y%m%d%H%M}",
                 window_start=due or current,
                 window_end=due or current,
             )
-            run_ids.append(run_id)
+            batch_ids.append(batch_id)
             new_last_window = due or current
         else:
             scan = scan_schedule_windows(
@@ -1066,47 +1229,37 @@ class CrossSeedService:
                 # 到点了却没有新窗口（锚点正好落在当前窗口）：按准点补一条，
                 # 否则 next_run_at 前移之后这次触发会凭空消失。
                 window = due or current
-                run_id, _, _ = self._persist_run(
-                    plan=None,
+                batch_id, _ = self._create_batch(
                     task=task,
-                    source=source,
-                    dry_run=bool(task["dry_run"]),
-                    task_id=task["id"],
                     trigger_label=f"定时：{task['name']}",
-                    idempotency_key=f"task-run:{task['id']}:{current:%Y%m%d%H%M}",
-                    needs_plan=True,
                     trigger_kind=CrossSeedRunTrigger.SCHEDULE.value,
+                    idempotency_key=f"task-run:{task['id']}:{current:%Y%m%d%H%M}",
                     window_start=window,
                     window_end=window,
                 )
-                run_ids.append(run_id)
+                batch_ids.append(batch_id)
                 new_last_window = window
             elif catch_up is CrossSeedCatchUpMode.SINGLE:
                 first, last = windows[0], windows[-1]
                 # 只有一个窗口且没有丢弃时，这就是一次普通准点触发；
                 # 多窗口或存在丢弃才需要打补跑标记。
                 is_catch_up = len(windows) > 1 or scan.dropped > 0 or scan.truncated > 0
-                run_id, _, _ = self._persist_run(
-                    plan=None,
+                batch_id, _ = self._create_batch(
                     task=task,
-                    source=source,
-                    dry_run=bool(task["dry_run"]),
-                    task_id=task["id"],
                     trigger_label=(
                         f"补跑：{task['name']}" if is_catch_up else f"定时：{task['name']}"
                     ),
-                    idempotency_key=f"task-window:{task['id']}:{first.isoformat()}",
-                    needs_plan=True,
                     trigger_kind=(
                         CrossSeedRunTrigger.CATCH_UP.value
                         if is_catch_up
                         else CrossSeedRunTrigger.SCHEDULE.value
                     ),
+                    idempotency_key=f"task-window:{task['id']}:{first.isoformat()}",
                     window_start=first,
                     window_end=last,
                     catch_up_windows=len(windows),
                 )
-                run_ids.append(run_id)
+                batch_ids.append(batch_id)
                 # 合并语义下，超出上限未入队的窗口也算「已被这一次代表」，
                 # 锚点推进到扫描终点，避免下个 tick 再追同一批。
                 new_last_window = scan.scanned_through or last
@@ -1120,26 +1273,21 @@ class CrossSeedService:
             else:
                 remaining = max(1, int(budget))
                 for window in windows[:remaining]:
-                    run_id, _, _ = self._persist_run(
-                        plan=None,
+                    batch_id, _ = self._create_batch(
                         task=task,
-                        source=source,
-                        dry_run=bool(task["dry_run"]),
-                        task_id=task["id"],
                         trigger_label=f"补跑：{task['name']}",
-                        idempotency_key=f"task-window:{task['id']}:{window.isoformat()}",
-                        needs_plan=True,
                         trigger_kind=CrossSeedRunTrigger.CATCH_UP.value,
+                        idempotency_key=f"task-window:{task['id']}:{window.isoformat()}",
                         window_start=window,
                         window_end=window,
                         catch_up_windows=1,
                     )
-                    run_ids.append(run_id)
+                    batch_ids.append(batch_id)
                     new_last_window = window
-                pending = len(windows) - len(run_ids)
+                pending = len(windows) - len(batch_ids)
                 summary = {
                     "missed": len(windows) + scan.dropped + scan.truncated,
-                    "enqueued": len(run_ids),
+                    "enqueued": len(batch_ids),
                     "dropped": scan.dropped + scan.truncated,
                     "pending": pending,
                     "at": current.isoformat(),
@@ -1160,7 +1308,7 @@ class CrossSeedService:
                     row.last_catch_up = summary
                 row.updated_at = current
                 session.commit()
-        return tuple(run_ids)
+        return tuple(batch_ids)
 
     def _pause_unschedulable(self, task_id: str, now: datetime) -> None:
         logger.warning("计划任务无法排出下一次触发时间，已自动暂停 task_id=%s", task_id)
@@ -1172,6 +1320,920 @@ class CrossSeedService:
                 row.next_run_at = None
                 row.updated_at = now
                 session.commit()
+
+    async def run_task_now(self, task_id: str) -> dict[str, Any]:
+        """立即执行计划任务：只入队一条批次，召回与 ADD 由后台 driver 推进。
+
+        同一任务的重复点击会落在同一分钟桶里，被幂等键合并，
+        不会重复建批次。
+        """
+
+        task = self.get_task(task_id)
+        if self._matching is None or self._execution is None:
+            raise _invalid("站点或下载器服务不可用，无法执行计划任务")
+        if not task["source_downloader_ids"]:
+            raise _scope_empty("任务没有选择要扫描的下载器")
+        now = utc_now()
+        batch_id, reused = self._create_batch(
+            task=task,
+            trigger_label=task["name"],
+            trigger_kind=CrossSeedRunTrigger.MANUAL.value,
+            idempotency_key=f"task-run:{task['id']}:{now:%Y%m%d%H%M}",
+            window_start=None,
+            window_end=None,
+        )
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            task_row = session.get(CrossSeedTask, task_id)
+            if task_row is not None:
+                task_row.last_run_at = now
+                # 手动执行同样吃掉当前调度窗口：把锚点推到「现在」，
+                # 避免紧接着的补跑又把这一窗口算一遍。
+                task_row.last_window_at = now
+                task_row.next_run_at = _next_run_at_for(
+                    schedule_mode=task_row.schedule_mode,
+                    cron_expression=task_row.cron_expression,
+                    interval_minutes=task_row.interval_minutes,
+                    status=task_row.status,
+                    after=now,
+                    timezone=self._timezone,
+                )
+                task_row.updated_at = now
+                session.commit()
+        return {
+            "batch_id": batch_id,
+            "run_id": batch_id,
+            "accepted": True,
+            "status": CrossSeedBatchStatus.RUNNING.value,
+            "result": None,
+            "detail": "已入队，等待后台执行" if not reused else "该任务已在本分钟入队",
+        }
+
+    # ------------------------------------------------------------------
+    # 批次队列：driver 认领并推进
+    # ------------------------------------------------------------------
+
+    def _create_batch(
+        self,
+        *,
+        task: dict[str, Any],
+        trigger_label: str,
+        trigger_kind: str,
+        idempotency_key: str,
+        window_start: datetime | None,
+        window_end: datetime | None,
+        catch_up_windows: int = 1,
+    ) -> tuple[str, bool]:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            existing = session.scalar(
+                select(CrossSeedBatch).where(CrossSeedBatch.idempotency_key == idempotency_key)
+            )
+            if existing is not None:
+                return existing.id, True
+            row = CrossSeedBatch(
+                id=new_uuid(),
+                task_id=str(task["id"]),
+                trigger_label=trigger_label[:255],
+                trigger_kind=trigger_kind,
+                schedule_window_start=window_start,
+                schedule_window_end=window_end,
+                catch_up_windows=max(1, int(catch_up_windows)),
+                status=CrossSeedBatchStatus.RUNNING.value,
+                phase=CrossSeedBatchPhase.SCAN.value,
+                dry_run=bool(task["dry_run"]),
+                downloader_ids=list(task["source_downloader_ids"] or []),
+                target_sites=list(task["target_sites"] or []),
+                stats={},
+                skip_reasons={},
+                idempotency_key=idempotency_key,
+                started_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            session.commit()
+            return row.id, False
+
+    def list_runnable_batch_ids(
+        self, *, limit: int = 2, stale_seconds: int = 600
+    ) -> tuple[str, ...]:
+        cutoff = datetime.now(UTC) - timedelta(seconds=max(1, stale_seconds))
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(CrossSeedBatch.id)
+                .where(
+                    CrossSeedBatch.status == CrossSeedBatchStatus.RUNNING.value,
+                    CrossSeedBatch.finished_at.is_(None),
+                    or_(
+                        CrossSeedBatch.claimed_at.is_(None),
+                        CrossSeedBatch.claimed_at < cutoff,
+                    ),
+                )
+                .order_by(CrossSeedBatch.started_at.asc())
+                .limit(max(1, limit))
+            ).all()
+            return tuple(str(item) for item in rows)
+
+    def claim_batch(self, batch_id: str, *, stale_seconds: int = 600) -> bool:
+        cutoff = datetime.now(UTC) - timedelta(seconds=max(1, stale_seconds))
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if (
+                row is None
+                or row.status != CrossSeedBatchStatus.RUNNING.value
+                or row.finished_at is not None
+            ):
+                return False
+            if row.claimed_at is not None and row.claimed_at >= cutoff:
+                return False
+            row.claimed_at = now
+            row.updated_at = now
+            session.commit()
+            return True
+
+    def release_batch(self, batch_id: str) -> None:
+        """一次推进结束后释放认领，让下个 tick 立刻可以继续推同一批次。
+
+        与运行记录的差别在于：批次会跨多个 tick，如果照运行那样「认领后等
+        完成」，一次 7000 源的扫描会让它独占十���分钟，无法逐步推进。
+        """
+
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None or row.status != CrossSeedBatchStatus.RUNNING.value:
+                return
+            row.claimed_at = None
+            row.updated_at = utc_now()
+            session.commit()
+
+    async def advance_batch(self, batch_id: str) -> dict[str, Any] | None:
+        """推进一步批次：扫描 → 派发 → 等执行 → 收尾。
+
+        每次调用最多走三步（扫描一次、派发一片、检查收尾），保证一个 tick 里
+        既能把小批次一次跑完，又不会被大批次拖住。
+        """
+
+        for _ in range(3):
+            row = self._batch_row(batch_id)
+            if row is None:
+                return None
+            if row["status"] != CrossSeedBatchStatus.RUNNING.value:
+                return self.get_batch(batch_id)
+            task = self._task_for_batch(row)
+            if task is None and row["phase"] != CrossSeedBatchPhase.DONE.value:
+                self._fail_batch(batch_id, "CROSS_SEED_TASK_NOT_FOUND", "计划任务已被删除")
+                return self.get_batch(batch_id)
+            if row["phase"] == CrossSeedBatchPhase.SCAN.value:
+                if not await self._batch_scan(row, task):
+                    return None
+                continue
+            if row["phase"] == CrossSeedBatchPhase.DISPATCH.value:
+                progressed = self._batch_dispatch(row, task)
+                if not progressed:
+                    break
+                continue
+            if row["phase"] == CrossSeedBatchPhase.EXECUTE.value:
+                if self._pending_item_count(batch_id) > 0 and self._budget_left(row, task) > 0:
+                    self._set_phase(batch_id, CrossSeedBatchPhase.DISPATCH)
+                    continue
+                if self._open_run_count(batch_id) > 0:
+                    break
+                self._finalize_batch(batch_id)
+                return self.get_batch(batch_id)
+            break
+        return self.get_batch(batch_id)
+
+    def _batch_row(self, batch_id: str) -> dict[str, Any] | None:
+        with self._session_factory() as session:
+            row = session.get(CrossSeedBatch, batch_id)
+            return _batch_view(row) if row is not None else None
+
+    def _task_for_batch(self, batch: dict[str, Any]) -> dict[str, Any] | None:
+        task_id = batch.get("task_id")
+        if not task_id:
+            return None
+        with self._session_factory() as session:
+            row = session.get(CrossSeedTask, str(task_id))
+            return _task_view(row) if row is not None else None
+
+    async def _batch_scan(self, batch: dict[str, Any], task: dict[str, Any] | None) -> bool:
+        batch_id = str(batch["id"])
+        scanner = self._scanner
+        if scanner is None:
+            self._fail_batch(batch_id, "CROSS_SEED_SCAN_UNAVAILABLE", "未配置下载器服务")
+            return False
+        if task is None:
+            self._fail_batch(batch_id, "CROSS_SEED_TASK_NOT_FOUND", "计划任务已被删除")
+            return False
+        downloader_ids = list(task.get("source_downloader_ids") or [])
+        if not downloader_ids:
+            self._fail_batch(batch_id, "CROSS_SEED_SCOPE_EMPTY", "任务没有选择要扫描的下载器")
+            return False
+        try:
+            source_filter = _filter_from_payload(task.get("source_filters") or {})
+        except ApplicationError as exc:
+            self._fail_batch(batch_id, exc.code, exc.detail)
+            return False
+        try:
+            outcome = await scanner.scan_with_stats(
+                downloader_ids=downloader_ids,
+                source_filter=source_filter,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 扫描失败要收敛批次
+            logger.exception("辅种批次扫描失败 batch_id=%s", batch_id)
+            self._fail_batch(batch_id, "CROSS_SEED_SCAN_FAILED", f"{type(exc).__name__}: {exc}")
+            return False
+
+        self._store_sources(
+            outcome.items,
+            scope_downloader_ids=list(outcome.downloader_ids) or downloader_ids,
+            # 带过滤条件的扫描结果是子集，不能据此做差集删除。
+            prune=source_filter.is_empty,
+        )
+        self._materialize_batch_items(batch_id, outcome, task)
+        done = self._finalize_if_empty(batch_id, outcome.filtered)
+        if done:
+            return True
+        self._set_phase(batch_id, CrossSeedBatchPhase.DISPATCH)
+        return True
+
+    def _last_completed_batch_at(self, task_id: str, *, exclude: str) -> datetime | None:
+        with self._session_factory() as session:
+            value = session.scalar(
+                select(func.max(CrossSeedBatch.finished_at)).where(
+                    CrossSeedBatch.task_id == task_id,
+                    CrossSeedBatch.id != exclude,
+                    CrossSeedBatch.status == CrossSeedBatchStatus.COMPLETED.value,
+                )
+            )
+            return value
+
+    def _materialize_batch_items(
+        self,
+        batch_id: str,
+        outcome: ScanOutcome,
+        task: dict[str, Any],
+    ) -> None:
+        """把扫描命中的源落成批次明细，并在扫描阶段就判掉「不是新增」的源。"""
+
+        keys = [str(item["source_key"]) for item in outcome.items if item.get("source_key")]
+        first_seen: dict[str, datetime] = {}
+        with self._session_factory() as session:
+            if keys:
+                for source_row in session.scalars(
+                    select(CrossSeedSource).where(CrossSeedSource.source_key.in_(keys))
+                ).all():
+                    first_seen[source_row.source_key] = source_row.first_seen_at
+        # 首次批次必须全量：没有「上次成功批次」就没有增量基线。
+        last_success = (
+            self._last_completed_batch_at(str(task["id"]), exclude=batch_id)
+            if task.get("only_new_since_last_run")
+            else None
+        )
+
+        now = utc_now()
+        not_new = 0
+        rows: list[CrossSeedBatchItem] = []
+        for item in outcome.items:
+            key = str(item.get("source_key") or "")
+            if not key:
+                continue
+            state = CrossSeedBatchItemState.PENDING.value
+            reason = CrossSeedBatchItemReason.NONE.value
+            detail: str | None = None
+            seen_at = first_seen.get(key)
+            if last_success is not None and seen_at is not None and seen_at <= last_success:
+                state = CrossSeedBatchItemState.SKIPPED.value
+                reason = CrossSeedBatchItemReason.NOT_NEW.value
+                detail = "上次成功批次之前已入库"
+                not_new += 1
+            rows.append(
+                CrossSeedBatchItem(
+                    batch_id=batch_id,
+                    source_key=key,
+                    source_name=str(item.get("name") or "")[:4096],
+                    size_bytes=int(item.get("size_bytes") or 0),
+                    state=state,
+                    skip_reason=reason,
+                    skip_detail=detail,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            for item_row in rows:
+                session.merge(item_row)
+            batch = session.get(CrossSeedBatch, batch_id)
+            if batch is not None:
+                stats = dict(batch.stats or {})
+                stats.update(
+                    {
+                        "considered": outcome.considered,
+                        "matched": outcome.matched,
+                        "sources": outcome.total,
+                        "not_new": not_new,
+                    }
+                )
+                batch.stats = stats
+                since = dict(batch.skip_reasons or {})
+                for reason, count in outcome.filtered.items():
+                    since[reason] = since.get(reason, 0) + int(count)
+                if not_new:
+                    since[CrossSeedBatchItemReason.NOT_NEW.value] = (
+                        since.get(CrossSeedBatchItemReason.NOT_NEW.value, 0) + not_new
+                    )
+                batch.skip_reasons = since
+                batch.updated_at = now
+            session.commit()
+
+    def _finalize_if_empty(self, batch_id: str, filtered: dict[str, int]) -> bool:
+        pending = self._pending_item_count(batch_id)
+        if pending > 0:
+            return False
+        with self._session_factory() as session:
+            total = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedBatchItem)
+                    .where(CrossSeedBatchItem.batch_id == batch_id)
+                )
+                or 0
+            )
+        if total > 0:
+            # 全部被 NOT_NEW / 过滤器挡掉：批次正常结束，结果为 SKIPPED。
+            self._finalize_batch(batch_id)
+            return True
+        detail = "过滤后没有可辅种的源种子"
+        if filtered:
+            detail = f"{detail}（{', '.join(f'{k}:{v}' for k, v in filtered.items())}）"
+        self._finish_batch_skipped(batch_id, detail)
+        return True
+
+    def _finish_batch_skipped(self, batch_id: str, detail: str) -> None:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None:
+                return
+            row.status = CrossSeedBatchStatus.COMPLETED.value
+            row.phase = CrossSeedBatchPhase.DONE.value
+            row.result = CrossSeedRunResult.SKIPPED.value
+            row.error_detail = detail
+            row.claimed_at = None
+            row.finished_at = now
+            row.updated_at = now
+            session.commit()
+        self._sync_task_result(batch_id)
+
+    def _batch_dispatch(self, batch: dict[str, Any], task: dict[str, Any] | None) -> bool:
+        """按预算派发一片源，返回是否还有下一步可推。"""
+
+        batch_id = str(batch["id"])
+        if task is None:
+            self._fail_batch(batch_id, "CROSS_SEED_TASK_NOT_FOUND", "计划任务已被删除")
+            return False
+        max_sources = int(task.get("max_sources_per_run") or 0)
+        max_adds = max(1, int(task.get("max_adds_per_run") or 1))
+        max_name = max(0, int(task.get("max_name_search_per_run") or 0))
+        sites = [str(item) for item in (task.get("target_sites") or [])]
+
+        with self._session_factory() as session:
+            pending = list(
+                session.scalars(
+                    select(CrossSeedBatchItem)
+                    .where(
+                        CrossSeedBatchItem.batch_id == batch_id,
+                        CrossSeedBatchItem.state == CrossSeedBatchItemState.PENDING.value,
+                    )
+                    .order_by(CrossSeedBatchItem.source_key.asc())
+                    .limit(self._dispatch_limit)
+                ).all()
+            )
+            dispatched_total = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedBatchItem)
+                    .where(
+                        CrossSeedBatchItem.batch_id == batch_id,
+                        CrossSeedBatchItem.state.in_(
+                            (
+                                CrossSeedBatchItemState.DISPATCHED.value,
+                                CrossSeedBatchItemState.DONE.value,
+                            )
+                        ),
+                    )
+                )
+                or 0
+            )
+            added_total = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedRun)
+                    .where(
+                        CrossSeedRun.batch_id == batch_id,
+                        CrossSeedRun.result == CrossSeedRunResult.SUCCESS.value,
+                    )
+                )
+                or 0
+            )
+            name_used = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedRun)
+                    .where(
+                        CrossSeedRun.batch_id == batch_id,
+                        CrossSeedRun.allow_name_search.is_(True),
+                    )
+                )
+                or 0
+            )
+            # 已派发但还没收尾的源也要占 ADD 名额：否则同一 tick 内连派两片，
+            # 预算要等执行完才生效，一次就会超发一倍。
+            inflight = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedBatchItem)
+                    .where(
+                        CrossSeedBatchItem.batch_id == batch_id,
+                        CrossSeedBatchItem.state == CrossSeedBatchItemState.DISPATCHED.value,
+                    )
+                )
+                or 0
+            )
+
+        if not pending:
+            self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
+            return True
+        remaining_sources = max_sources - dispatched_total if max_sources > 0 else len(pending)
+        remaining_adds = max_adds - added_total - inflight
+        if remaining_adds <= 0:
+            self._skip_pending(batch_id, CrossSeedBatchItemReason.ADD_BUDGET, "本轮 ADD 预算已用尽")
+            self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
+            return True
+        if remaining_sources <= 0:
+            self._skip_pending(
+                batch_id, CrossSeedBatchItemReason.SOURCE_BUDGET, "本轮源处理上限已用尽"
+            )
+            self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
+            return True
+
+        slice_size = max(1, min(len(pending), remaining_sources, remaining_adds))
+        dispatched = 0
+        for item in pending[:slice_size]:
+            source = self._source_by_key(item.source_key)
+            if source is None:
+                self._mark_item(
+                    item,
+                    CrossSeedBatchItemState.SKIPPED,
+                    CrossSeedBatchItemReason.SOURCE_MISSING,
+                    "源种子已不存在于扫描结果",
+                )
+                continue
+            if bool(task.get("skip_seeded_sites")) and self._fully_seeded(item.source_key, sites):
+                self._mark_item(
+                    item,
+                    CrossSeedBatchItemState.SKIPPED,
+                    CrossSeedBatchItemReason.ALREADY_SEEDED,
+                    "目标站点均已辅种",
+                )
+                continue
+            allow_name = name_used < max_name
+            if allow_name:
+                name_used += 1
+            run_id, _, _ = self._persist_run(
+                plan=None,
+                task=task,
+                source=source,
+                dry_run=bool(task.get("dry_run")),
+                task_id=str(task["id"]),
+                batch_id=batch_id,
+                trigger_label=str(batch.get("trigger_label") or task["name"]),
+                idempotency_key=f"run:{batch_id}:{item.source_key}",
+                needs_plan=True,
+                trigger_kind=str(batch.get("trigger_kind") or CrossSeedRunTrigger.SCHEDULE.value),
+                allow_name_search=allow_name,
+            )
+            self._mark_item(
+                item,
+                CrossSeedBatchItemState.DISPATCHED,
+                CrossSeedBatchItemReason.NONE,
+                None,
+                run_id=run_id,
+            )
+            dispatched += 1
+        if dispatched == 0 and self._pending_item_count(batch_id) == 0:
+            self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
+            return True
+        return True
+
+    def _fully_seeded(self, source_key: str, sites: list[str]) -> bool:
+        """该源在每个目标站点都已辅种成功（ADDED/EXISTS）时返回 True。"""
+
+        if not sites:
+            return False
+        with self._session_factory() as session:
+            rows = list(
+                session.scalars(
+                    select(CrossSeedSourceState).where(
+                        CrossSeedSourceState.source_key == source_key,
+                        CrossSeedSourceState.target_site_key.in_(sites),
+                    )
+                ).all()
+            )
+        if not rows:
+            return False
+        covered = {
+            row.target_site_key
+            for row in rows
+            if row.status
+            in (
+                CrossSeedSourceStateStatus.ADDED.value,
+                CrossSeedSourceStateStatus.EXISTS.value,
+            )
+        }
+        return set(sites) <= covered
+
+    def _mark_item(
+        self,
+        item: CrossSeedBatchItem,
+        state: str,
+        reason: str,
+        detail: str | None,
+        *,
+        run_id: str | None = None,
+    ) -> None:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatchItem, (item.batch_id, item.source_key))
+            if row is None:
+                return
+            row.state = state
+            row.skip_reason = reason
+            row.skip_detail = detail
+            if run_id is not None:
+                row.run_id = run_id
+            row.updated_at = now
+            session.commit()
+
+    def _skip_pending(self, batch_id: str, reason: str, detail: str) -> None:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            rows = list(
+                session.scalars(
+                    select(CrossSeedBatchItem).where(
+                        CrossSeedBatchItem.batch_id == batch_id,
+                        CrossSeedBatchItem.state == CrossSeedBatchItemState.PENDING.value,
+                    )
+                ).all()
+            )
+            if not rows:
+                return
+            for row in rows:
+                row.state = CrossSeedBatchItemState.SKIPPED.value
+                row.skip_reason = reason
+                row.skip_detail = detail
+                row.updated_at = now
+            batch = session.get(CrossSeedBatch, batch_id)
+            if batch is not None:
+                since = dict(batch.skip_reasons or {})
+                since[reason] = since.get(reason, 0) + len(rows)
+                batch.skip_reasons = since
+                batch.updated_at = now
+            session.commit()
+
+    def _pending_item_count(self, batch_id: str) -> int:
+        with self._session_factory() as session:
+            return int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedBatchItem)
+                    .where(
+                        CrossSeedBatchItem.batch_id == batch_id,
+                        CrossSeedBatchItem.state == CrossSeedBatchItemState.PENDING.value,
+                    )
+                )
+                or 0
+            )
+
+    def _open_run_count(self, batch_id: str) -> int:
+        with self._session_factory() as session:
+            return int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedRun)
+                    .where(
+                        CrossSeedRun.batch_id == batch_id,
+                        CrossSeedRun.status == CrossSeedRunStatus.RUNNING.value,
+                        CrossSeedRun.finished_at.is_(None),
+                    )
+                )
+                or 0
+            )
+
+    def _budget_left(self, batch: dict[str, Any], task: dict[str, Any] | None) -> int:
+        if task is None:
+            return 0
+        max_adds = max(1, int(task.get("max_adds_per_run") or 1))
+        max_sources = int(task.get("max_sources_per_run") or 0)
+        with self._session_factory() as session:
+            added = int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedRun)
+                    .where(
+                        CrossSeedRun.batch_id == batch["id"],
+                        CrossSeedRun.result == CrossSeedRunResult.SUCCESS.value,
+                    )
+                )
+                or 0
+            )
+        if max_adds - added <= 0:
+            return 0
+        if max_sources <= 0:
+            return 1
+        return max_sources
+
+    def _set_phase(self, batch_id: str, phase: str) -> None:
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None or row.status != CrossSeedBatchStatus.RUNNING.value:
+                return
+            row.phase = phase
+            row.updated_at = utc_now()
+            session.commit()
+
+    def _finalize_batch(self, batch_id: str) -> None:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None:
+                return
+            run_rows = list(
+                session.scalars(select(CrossSeedRun).where(CrossSeedRun.batch_id == batch_id)).all()
+            )
+            item_rows = list(
+                session.scalars(
+                    select(CrossSeedBatchItem).where(CrossSeedBatchItem.batch_id == batch_id)
+                ).all()
+            )
+            added = sum(1 for item in run_rows if item.result == CrossSeedRunResult.SUCCESS.value)
+            existed = sum(1 for item in run_rows if item.result == CrossSeedRunResult.EXISTS.value)
+            failed = sum(1 for item in run_rows if item.result == CrossSeedRunResult.FAILED.value)
+            dry = sum(1 for item in run_rows if item.result == CrossSeedRunResult.DRY_RUN.value)
+            stats = dict(row.stats or {})
+            stats.update(
+                {
+                    "runs": len(run_rows),
+                    "added": added,
+                    "existed": existed,
+                    "failed": failed,
+                    "dry_run": dry,
+                    "dispatched": sum(
+                        1
+                        for item in item_rows
+                        if item.state
+                        in (
+                            CrossSeedBatchItemState.DISPATCHED.value,
+                            CrossSeedBatchItemState.DONE.value,
+                        )
+                    ),
+                    "skipped": sum(
+                        1
+                        for item in item_rows
+                        if item.state == CrossSeedBatchItemState.SKIPPED.value
+                    ),
+                }
+            )
+            if row.dry_run:
+                result = CrossSeedRunResult.DRY_RUN.value
+            elif added > 0:
+                result = CrossSeedRunResult.SUCCESS.value
+            elif existed > 0:
+                result = CrossSeedRunResult.EXISTS.value
+            elif failed > 0:
+                result = CrossSeedRunResult.FAILED.value
+            else:
+                result = CrossSeedRunResult.SKIPPED.value
+            # 跳过原因以明细为准重算：派发阶段逐条判掉的 ALREADY_SEEDED /
+            # SOURCE_MISSING 没有走批量记账，靠增量累加会漏。
+            reasons = dict(row.skip_reasons or {})
+            for reason in (
+                CrossSeedBatchItemReason.ALREADY_SEEDED.value,
+                CrossSeedBatchItemReason.NOT_NEW.value,
+                CrossSeedBatchItemReason.ADD_BUDGET.value,
+                CrossSeedBatchItemReason.SOURCE_BUDGET.value,
+                CrossSeedBatchItemReason.SOURCE_MISSING.value,
+            ):
+                count = sum(
+                    1
+                    for item in item_rows
+                    if item.state == CrossSeedBatchItemState.SKIPPED.value
+                    and item.skip_reason == reason
+                )
+                if count:
+                    reasons[reason] = count
+                else:
+                    reasons.pop(reason, None)
+            stats["skipped"] = sum(
+                1 for item in item_rows if item.state == CrossSeedBatchItemState.SKIPPED.value
+            )
+            row.skip_reasons = reasons
+            row.stats = stats
+            row.result = result
+            row.status = CrossSeedBatchStatus.COMPLETED.value
+            row.phase = CrossSeedBatchPhase.DONE.value
+            row.claimed_at = None
+            row.finished_at = now
+            row.updated_at = now
+            session.commit()
+        self._sync_task_result(batch_id)
+
+    def _fail_batch(self, batch_id: str, code: str, detail: str) -> None:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None:
+                return
+            row.status = CrossSeedBatchStatus.FAILED.value
+            row.phase = CrossSeedBatchPhase.DONE.value
+            row.result = CrossSeedRunResult.FAILED.value
+            row.error_code = code
+            row.error_detail = detail
+            row.claimed_at = None
+            row.finished_at = now
+            row.updated_at = now
+            session.commit()
+        self._sync_task_result(batch_id)
+
+    def _sync_task_result(self, batch_id: str) -> None:
+        """把批次结果回写到任务的 ``last_result``。
+
+        列表里的「最近结果」列与结果筛选都读这个字段；不回写的话列永远是
+        「—」、筛选永远为空。只改结果字段，不动 ``version`` —— 否则一次后台
+        执行就会让用户正在编辑的 `If-Match` 失效。
+        """
+
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            batch = session.get(CrossSeedBatch, batch_id)
+            if batch is None or not batch.task_id:
+                return
+            task = session.get(CrossSeedTask, batch.task_id)
+            if task is None:
+                return
+            task.last_result = batch.result
+            session.commit()
+        self._prune_batch_items(batch_id)
+
+    def _prune_batch_items(self, batch_id: str) -> None:
+        """每个任务只保留最近 N 个批次的明细，避免跨站辅种自己的元数据先撑爆库。"""
+
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            batch = session.get(CrossSeedBatch, batch_id)
+            if batch is None or not batch.task_id:
+                return
+            ids = list(
+                session.scalars(
+                    select(CrossSeedBatch.id)
+                    .where(CrossSeedBatch.task_id == batch.task_id)
+                    .order_by(CrossSeedBatch.started_at.desc())
+                    .offset(_BATCH_ITEM_RETENTION)
+                ).all()
+            )
+            if ids:
+                session.execute(
+                    delete(CrossSeedBatchItem).where(CrossSeedBatchItem.batch_id.in_(ids))
+                )
+            session.commit()
+
+    # ------------------------------------------------------------------
+    # 批次查询
+    # ------------------------------------------------------------------
+
+    def list_batches(
+        self,
+        *,
+        task_id: str | None = None,
+        result: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        query = select(CrossSeedBatch)
+        if task_id:
+            query = query.where(CrossSeedBatch.task_id == task_id)
+        if result:
+            query = query.where(CrossSeedBatch.result == result)
+        query = query.order_by(CrossSeedBatch.started_at.desc())
+        with self._session_factory() as session:
+            rows = list(session.scalars(query).all())
+        total = len(rows)
+        start = (page - 1) * page_size
+        return {
+            "items": [_batch_view(row) for row in rows[start : start + page_size]],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        }
+
+    def get_batch(self, batch_id: str, *, item_limit: int = 200) -> dict[str, Any]:
+        with self._session_factory() as session:
+            row = session.get(CrossSeedBatch, batch_id)
+            if row is None:
+                raise _batch_not_found()
+            items = list(
+                session.scalars(
+                    select(CrossSeedBatchItem)
+                    .where(CrossSeedBatchItem.batch_id == batch_id)
+                    .order_by(
+                        CrossSeedBatchItem.state.asc(),
+                        CrossSeedBatchItem.size_bytes.desc(),
+                    )
+                    .limit(max(1, item_limit))
+                ).all()
+            )
+            runs = list(
+                session.scalars(
+                    select(CrossSeedRun)
+                    .where(CrossSeedRun.batch_id == batch_id)
+                    .order_by(CrossSeedRun.started_at.asc())
+                    .limit(500)
+                ).all()
+            )
+            item_total = int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(CrossSeedBatchItem)
+                    .where(CrossSeedBatchItem.batch_id == batch_id)
+                )
+                or 0
+            )
+            detail = _batch_view(row)
+        detail["items"] = [_batch_item_view(item) for item in items]
+        detail["item_total"] = item_total
+        detail["runs"] = [_run_view(run) for run in runs]
+        return detail
+
+    # ------------------------------------------------------------------
+    # 试算
+    # ------------------------------------------------------------------
+
+    async def scope_preview(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """按任务的作用域试算：只统计与取样，不写库、不碰下载器。
+
+        采样用的扫描显式把导出预算设为 0：过滤只依赖下载器列表字段，导出
+        ``.torrent`` 对「哪些种子会被选中」没有影响，省掉就能在十秒内回答。
+        """
+
+        scanner = self._scanner
+        if scanner is None:
+            raise _invalid("未配置下载器服务，无法试算")
+        downloader_ids = _downloader_ids(payload.get("source_downloader_ids"))
+        source_filter = _filter_from_payload(payload.get("source_filters") or {})
+        outcome = await scanner.scan_with_stats(
+            downloader_ids=downloader_ids,
+            source_filter=source_filter,
+            max_export=0,
+        )
+        samples = [
+            {
+                "source_key": item["source_key"],
+                "name": item["name"],
+                "site_key": item.get("site_key"),
+                "downloader_name": item.get("downloader_name"),
+                "save_path": item["save_path"],
+                "size_bytes": int(item["size_bytes"]),
+                "member_count": int(item["member_count"]),
+            }
+            for item in outcome.items[:20]
+        ]
+        return {
+            "downloader_ids": list(outcome.downloader_ids),
+            "considered": outcome.considered,
+            "matched": outcome.matched,
+            "sources": outcome.total,
+            "filtered": dict(outcome.filtered),
+            "samples": samples,
+            "scanned_at": utc_now(),
+        }
+
+    # ------------------------------------------------------------------
+    # 运行记录
+    # ------------------------------------------------------------------
 
     def _persist_run(
         self,
@@ -1188,9 +2250,11 @@ class CrossSeedService:
         window_start: datetime | None = None,
         window_end: datetime | None = None,
         catch_up_windows: int = 1,
+        batch_id: str | None = None,
+        allow_name_search: bool = True,
     ) -> tuple[str, list[dict[str, Any]], bool]:
         now = utc_now()
-        # 需要先生成计划的运行（计划任务立即执行）现在只有任务配置，
+        # 需要先生成计划的运行（批次派发的子运行）现在只有任务配置，
         # 目标站与策略先按任务写，等 driver 召回后再按计划回填。
         target_sites = (
             list(plan.get("target_sites") or [])
@@ -1208,6 +2272,7 @@ class CrossSeedService:
         finished = now if (dry_run and plan is not None) else None
         run = CrossSeedRun(
             task_id=task_id,
+            batch_id=batch_id,
             source=(CrossSeedRunSource.TASK.value if task_id else CrossSeedRunSource.MANUAL.value),
             trigger_label=trigger_label,
             source_key=source_key,
@@ -1226,6 +2291,7 @@ class CrossSeedService:
             schedule_window_end=window_end,
             catch_up_windows=max(1, int(catch_up_windows)),
             needs_plan=needs_plan,
+            allow_name_search=allow_name_search,
             started_at=now,
             finished_at=finished,
             created_at=now,
@@ -1276,6 +2342,7 @@ class CrossSeedService:
         self,
         *,
         task_id: str | None = None,
+        batch_id: str | None = None,
         source: str | None = None,
         result: str | None = None,
         target_site: str | None = None,
@@ -1288,6 +2355,8 @@ class CrossSeedService:
         query = select(CrossSeedRun)
         if task_id:
             query = query.where(CrossSeedRun.task_id == task_id)
+        if batch_id:
+            query = query.where(CrossSeedRun.batch_id == batch_id)
         if source:
             query = query.where(CrossSeedRun.source == source)
         if result:
@@ -1377,11 +2446,6 @@ class CrossSeedService:
         if self._execution is None:
             raise _invalid("下载器或站点服务不可用，无法重试")
         source = self._source_by_key(detail["source_key"])
-        if source is None and detail.get("task_id"):
-            try:
-                source = _source_from_task(self.get_task(detail["task_id"]))
-            except ApplicationError:
-                source = None
         if source is None:
             raise _invalid("源种子已不在扫描结果中，请先执行扫描再重试")
         retryable = {
@@ -1416,6 +2480,7 @@ class CrossSeedService:
             strategy=detail["strategy"],
             status=CrossSeedRunStatus.RUNNING.value,
             idempotency_key=retry_key,
+            trigger_kind=CrossSeedRunTrigger.RETRY.value,
             started_at=now,
             created_at=now,
             updated_at=now,
@@ -1469,6 +2534,10 @@ class CrossSeedService:
         with self._session_factory() as session:
             row = session.get(CrossSeedSource, source_key)
             return _source_view(row) if row is not None else None
+
+    # ------------------------------------------------------------------
+    # 手动单种子辅种
+    # ------------------------------------------------------------------
 
     async def preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         source_key = str(payload.get("source_key") or "")
@@ -1549,7 +2618,7 @@ class CrossSeedService:
         }
 
     # ------------------------------------------------------------------
-    # 后台执行队列：CrossSeedDriver 认领并推进，HTTP 侧只负责入队
+    # 后台执行队列：CrossSeedDriver 认领并推进
     # ------------------------------------------------------------------
 
     def list_runnable_run_ids(self, *, limit: int = 4, stale_seconds: int = 600) -> tuple[str, ...]:
@@ -1608,40 +2677,110 @@ class CrossSeedService:
             return self._abort_run(run_id, "CROSS_SEED_RUN_NOT_FOUND", "运行记录不存在")
         task = context["task"]
         if context["needs_plan"]:
-            prepared = await self._prepare_plan(run_id, task)
+            prepared = await self._prepare_plan(
+                run_id,
+                task,
+                context["source_key"],
+                allow_name_search=context["allow_name_search"],
+            )
             if prepared != "READY":
+                self._settle_batch_item(run_id)
                 return None if prepared is None else {"run_id": run_id, "result": prepared}
             context = self._load_run_context(run_id)
             if context is None:
                 return None
         source = self._source_by_key(context["source_key"])
-        if source is None and task is not None:
-            source = _source_from_task(task)
         if source is None or not source.get("downloader_id") or not source.get("save_path"):
+            self._settle_batch_item(run_id)
             return self._abort_run(run_id, "CROSS_SEED_SOURCE_MISSING", "源种子已不存在于下载器")
-        result = await execution.execute_candidates(
-            run_id=run_id, source=source, candidates=context["candidates"]
-        )
-        self._sync_task_result(run_id)
+        try:
+            result = await execution.execute_candidates(
+                run_id=run_id, source=source, candidates=context["candidates"]
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # 执行链抛异常时必须把运行收敛成 FAILED：批次在等它收尾，留一条
+            # 永远 RUNNING 的记录会让整个批次卡死（重试入口仍然保留）。
+            logger.exception("跨站辅种执行失败 run_id=%s", run_id)
+            self._settle_batch_item(run_id)
+            return self._abort_run(
+                run_id, "CROSS_SEED_EXECUTION_FAILED", f"{type(exc).__name__}: {exc}"
+            )
+        self._record_source_states(run_id, context["source_key"], source)
+        self._settle_batch_item(run_id)
         return result
 
-    def _sync_task_result(self, run_id: str) -> None:
-        """把运行结果回写到任务的 ``last_result``。
+    def _settle_batch_item(self, run_id: str) -> None:
+        """子运行收尾后把批次明细标记为 DONE，否则批次永远等不到派发完成。"""
 
-        列表里的「最近结果」列与结果筛选都读这个字段；不回写的话列永远是
-        「—」、筛选永远为空。只改结果字段，不动 ``version`` —— 否则一次后台
-        执行就会让用户正在编辑的 `If-Match` 失效。
-        """
-
+        now = utc_now()
         with self._session_factory() as session:
             begin_immediate_write(session)
             run = session.get(CrossSeedRun, run_id)
-            if run is None or not run.task_id:
+            if run is None or not run.batch_id:
                 return
-            task = session.get(CrossSeedTask, run.task_id)
-            if task is None:
+            item = session.get(CrossSeedBatchItem, (run.batch_id, run.source_key))
+            if item is not None and item.state == CrossSeedBatchItemState.DISPATCHED.value:
+                item.state = CrossSeedBatchItemState.DONE.value
+                item.updated_at = now
+                session.commit()
+
+    def _record_source_states(
+        self,
+        run_id: str,
+        source_key: str,
+        source: dict[str, Any],
+    ) -> None:
+        """把本次运行的候选终态写进「源 × 站点」账本。
+
+        下一批派发时据此跳过已辅种成功的组合；用户新增站点后，该源在新站点
+        上没有记录，会自动重新进入候选。
+        """
+
+        _ = source
+        now = utc_now()
+        with self._session_factory() as session:
+            run = session.get(CrossSeedRun, run_id)
+            if run is None or run.result == CrossSeedRunResult.DRY_RUN.value:
                 return
-            task.last_result = run.result
+            rows = list(
+                session.scalars(
+                    select(CrossSeedCandidate).where(CrossSeedCandidate.run_id == run_id)
+                ).all()
+            )
+            begin_immediate_write(session)
+            for candidate in rows:
+                status: str | None = None
+                if candidate.status == CrossSeedCandidateStatus.ADDED.value:
+                    status = CrossSeedSourceStateStatus.ADDED.value
+                elif candidate.status == CrossSeedCandidateStatus.SKIPPED.value:
+                    status = CrossSeedSourceStateStatus.EXISTS.value
+                elif candidate.status == CrossSeedCandidateStatus.FAILED.value:
+                    status = CrossSeedSourceStateStatus.FAILED.value
+                if status is None:
+                    continue
+                row = session.get(CrossSeedSourceState, (source_key, candidate.site_key))
+                if row is None:
+                    row = CrossSeedSourceState(
+                        source_key=source_key,
+                        target_site_key=candidate.site_key,
+                        status=status,
+                        attempts=1,
+                        first_added_at=(
+                            now if status == CrossSeedSourceStateStatus.ADDED.value else None
+                        ),
+                        last_attempt_at=now,
+                        last_error_code=None,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    session.add(row)
+                else:
+                    row.status = status
+                    row.attempts += 1
+                    row.last_attempt_at = now
+                    row.updated_at = now
             session.commit()
 
     def _load_run_context(self, run_id: str) -> dict[str, Any] | None:
@@ -1667,11 +2806,19 @@ class CrossSeedService:
             return {
                 "source_key": row.source_key,
                 "needs_plan": bool(row.needs_plan),
+                "allow_name_search": bool(row.allow_name_search),
                 "task": _task_view(task_row) if task_row is not None else None,
                 "candidates": candidates,
             }
 
-    async def _prepare_plan(self, run_id: str, task: dict[str, Any] | None) -> str | None:
+    async def _prepare_plan(
+        self,
+        run_id: str,
+        task: dict[str, Any] | None,
+        source_key: str,
+        *,
+        allow_name_search: bool = True,
+    ) -> str | None:
         if task is None:
             self._abort_run(run_id, "CROSS_SEED_TASK_NOT_FOUND", "计划任务已被删除")
             return None
@@ -1679,13 +2826,17 @@ class CrossSeedService:
         if matching is None:
             self._abort_run(run_id, "CROSS_SEED_SITE_UNAVAILABLE", "站点服务不可用")
             return None
-        source = self._source_by_key(task["source_key"]) or _source_from_task(task)
+        source = self._source_by_key(source_key)
+        if source is None:
+            self._abort_run(run_id, "CROSS_SEED_SOURCE_MISSING", "源种子已不在扫描结果中")
+            return None
         try:
             plan = await matching.build_preview(
                 source,
                 list(task["target_sites"]),
                 strategy=str(task["recall_strategy"] or "AUTO"),
                 dry_run=bool(task["dry_run"]),
+                allow_name_search=allow_name_search,
             )
         except ApplicationError as exc:
             self._abort_run(run_id, exc.code, exc.detail)
@@ -1757,7 +2908,6 @@ class CrossSeedService:
             run.duration_ms = int((now - run.started_at).total_seconds() * 1000)
             run.updated_at = now
             session.commit()
-        self._sync_task_result(run_id)
 
     def _abort_run(self, run_id: str, code: str, detail: str) -> dict[str, Any] | None:
         now = utc_now()
@@ -1774,7 +2924,6 @@ class CrossSeedService:
             run.duration_ms = int((now - run.started_at).total_seconds() * 1000)
             run.updated_at = now
             session.commit()
-        self._sync_task_result(run_id)
         return {
             "run_id": run_id,
             "accepted": True,
@@ -1783,6 +2932,10 @@ class CrossSeedService:
             "error_code": code,
             "detail": detail,
         }
+
+    # ------------------------------------------------------------------
+    # 设置与索引
+    # ------------------------------------------------------------------
 
     def settings(self) -> dict[str, Any]:
         with self._session_factory() as session:
@@ -1831,3 +2984,8 @@ class CrossSeedService:
         cleared = len(self._plans)
         self._plans.clear()
         return {"cleared": True, "plans_cleared": cleared}
+
+
+def _sorted_facets(counter: dict[str, int], *, limit: int = 100) -> list[dict[str, Any]]:
+    ordered = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+    return [{"value": value, "count": count} for value, count in ordered[:limit]]

@@ -31,6 +31,16 @@ class CrossSeedAutomationPort(Protocol):
 
     async def execute_claimed_run(self, run_id: str) -> dict[str, Any] | None: ...
 
+    def list_runnable_batch_ids(
+        self, *, limit: int = 2, stale_seconds: int = 600
+    ) -> tuple[str, ...]: ...
+
+    def claim_batch(self, batch_id: str, *, stale_seconds: int = 600) -> bool: ...
+
+    def release_batch(self, batch_id: str) -> None: ...
+
+    async def advance_batch(self, batch_id: str) -> dict[str, Any] | None: ...
+
     def list_due_task_ids(self, *, now: datetime, limit: int = 10) -> tuple[str, ...]: ...
 
     def enqueue_scheduled_tasks(
@@ -55,6 +65,7 @@ class CrossSeedDriverState:
     ticks_completed: int
     ticks_skipped: int
     runs_completed: int
+    batches_advanced: int
     schedules_enqueued: int
     scans_completed: int
     last_error_type: str | None
@@ -70,6 +81,7 @@ class CrossSeedDriver:
         *,
         interval_seconds: float,
         run_limit: int = 2,
+        batch_limit: int = 2,
         schedule_limit: int = 10,
         scan_limit: int = 1,
         stale_seconds: int = 600,
@@ -80,6 +92,8 @@ class CrossSeedDriver:
             raise ValueError("辅种 driver 周期必须大于 0")
         if run_limit <= 0:
             raise ValueError("辅种 driver 每轮处理条数必须大于 0")
+        if batch_limit <= 0:
+            raise ValueError("辅种 driver 每轮批次条数必须大于 0")
         if schedule_limit <= 0:
             raise ValueError("辅种 driver 每轮调度条数必须大于 0")
         if scan_limit <= 0:
@@ -91,6 +105,7 @@ class CrossSeedDriver:
         self._service = service
         self._interval_seconds = interval_seconds
         self._run_limit = run_limit
+        self._batch_limit = batch_limit
         self._schedule_limit = schedule_limit
         self._scan_limit = scan_limit
         self._stale_seconds = stale_seconds
@@ -103,6 +118,7 @@ class CrossSeedDriver:
         self._ticks_completed = 0
         self._ticks_skipped = 0
         self._runs_completed = 0
+        self._batches_advanced = 0
         self._schedules_enqueued = 0
         self._scans_completed = 0
         self._last_error_type: str | None = None
@@ -120,6 +136,7 @@ class CrossSeedDriver:
             ticks_completed=self._ticks_completed,
             ticks_skipped=self._ticks_skipped,
             runs_completed=self._runs_completed,
+            batches_advanced=self._batches_advanced,
             schedules_enqueued=self._schedules_enqueued,
             scans_completed=self._scans_completed,
             last_error_type=self._last_error_type,
@@ -155,12 +172,15 @@ class CrossSeedDriver:
         failed = False
         try:
             failed = await self._enqueue_scheduled() or failed
+            batches, batches_failed = await self._drain_batches()
+            failed = failed or batches_failed
             completed, runs_failed = await self._drain_runs()
             failed = failed or runs_failed
             scans, scans_failed = await self._drain_scans()
             failed = failed or scans_failed
             self._ticks_completed += 1
             self._runs_completed += completed
+            self._batches_advanced += batches
             self._scans_completed += scans
             # 只有整轮无错才清空，部分失败不能被同轮的成功掩盖
             if not failed:
@@ -215,6 +235,48 @@ class CrossSeedDriver:
                 self._schedules_enqueued += len(run_ids)
                 remaining -= len(run_ids)
         return failed
+
+    async def _drain_batches(self) -> tuple[int, bool]:
+        """推进批次：扫描 → 派发 → 等执行 → 收尾，每轮只走一小步。
+
+        批次排在执行之前：上轮派发出的子运行可能还要几十秒校验，先让批次
+        把下一片源派发出去，整体吞吐不会卡在单个源的 Piece 校验上。
+        """
+
+        advanced = 0
+        failed = False
+        batch_ids = await asyncio.to_thread(
+            self._service.list_runnable_batch_ids,
+            limit=self._batch_limit,
+            stale_seconds=self._stale_seconds,
+        )
+        for batch_id in batch_ids:
+            try:
+                claimed = await asyncio.to_thread(
+                    self._service.claim_batch,
+                    batch_id,
+                    stale_seconds=self._stale_seconds,
+                )
+                if not claimed:
+                    continue
+                await self._service.advance_batch(batch_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单条批次失败不能拖停整轮
+                failed = True
+                self._last_error_type = type(exc).__name__
+                self._logger.exception(
+                    "辅种批次推进失败 batch_id=%s error_type=%s",
+                    batch_id,
+                    self._last_error_type,
+                )
+                continue
+            finally:
+                # 批次会跨多个 tick，推进一步就释放认领，否则下个 tick 只能等到
+                # 认领超时才能继续推同一批次。
+                await asyncio.to_thread(self._service.release_batch, batch_id)
+            advanced += 1
+        return advanced, failed
 
     async def _drain_runs(self) -> tuple[int, bool]:
         completed = 0

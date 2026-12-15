@@ -3,6 +3,7 @@
 本文件说明「任务中心 / 辅种任务」的语义、召回分层、内容验证门与外部写安全链。源码入口：
 
 - `backend/app/domain/cross_seeding.py`
+- `backend/app/domain/cross_seed_filter.py`（作用域过滤器，纯领域规则）
 - `backend/app/application/cross_seeding.py`
 - `backend/app/application/cross_seeding_sources.py`
 - `backend/app/application/cross_seeding_matching.py`
@@ -24,6 +25,85 @@
 | 终点 | 物化产物加入下载器做种 | 原内容根加入下载器做种 |
 
 辅种不复制、不硬链、不改动源 inode；源媒体始终只读。
+
+### 1.1 计划任务 = 作用域（下载器 + 过滤条件）
+
+计划任务**不绑定单个种子**，而是绑定「扫哪些下载器 + 哪些种子（过滤条件）+
+目标站点 + 预算」，对齐 IYUUPlus 的辅种任务语义：「指定扫描下载器，对下载器中
+所有种子/新增种子进行辅种」。每轮执行时动态枚举源种子，新加入下载器的种子自动纳入。
+
+```
+计划任务 (cross_seed_task)
+  source_downloader_ids / source_filters / target_sites / 预算 / 调度
+        │  到点或手动触发
+        ▼
+批次 (cross_seed_batch) ── 一个调度窗口一条，窗口唯一索引建在这里
+  phase: SCAN → DISPATCH → EXECUTE → DONE
+        │  扫描 → 过滤 → 按预算逐片派发
+        ▼
+逐源运行 (cross_seed_run, batch_id 归属批次) ── 仍然是一个源种子一次执行
+  三层召回 → Piece 验证 → journal → ADD → 对账
+```
+
+- **批次**：持有窗口、进度、聚合统计（`stats`）与跳过原因（`skip_reasons`）、
+  断点游标 `cursor`；失败/重试以批次为观测单位。
+- **子运行**：完全复用原有的逐源召回、验证、journal 与对账链路，只多了
+  `batch_id` 与 `allow_name_search` 两个字段。
+- **单种子手动辅种**（`POST /preview` → `POST /execute`）保留为即时执行入口，
+  用于临时补一个种子或调试，不建任务、不建批次。
+
+窗口补跑、幂等键与 `SINGLE/PER_WINDOW/NONE` 策略全部保留，只是从「一条运行代表
+一个窗口」变为「一条批次代表一个窗口」，幂等键仍为 `task-window:{task}:{window}`。
+
+### 1.2 过滤器
+
+`source_filters` 一个 JSON，前后端共用同一语义，**判定只在后端**：
+
+```json
+{
+  "tags":        { "mode": "ANY|ALL|NONE", "values": ["保种"] },
+  "categories":  { "mode": "INCLUDE|EXCLUDE", "values": ["电影"] },
+  "paths":       { "include": ["/downloads/movie"], "exclude": ["/downloads/tmp"] },
+  "sites":       { "mode": "INCLUDE|EXCLUDE", "values": ["hdtime"] },
+  "names":       { "include": ["2160p"], "exclude": ["sample"] },
+  "sizes":       { "min_bytes": 0, "max_bytes": null },
+  "hashes":      []
+}
+```
+
+- 字段缺省或空数组 = 不限；多字段之间是 **AND**；
+- `categories` 就是**下载器分类**（qB category / TR 目录），不是影视类型识别；
+- `paths` 前缀匹配：分隔符归一、尾斜杠去掉、大小写不改；命中按路径段边界
+  （`/downloads/movie` 不会命中 `/downloads/movieX`），`exclude` 优先于 `include`；
+- `sites` 是源种子归属站点；`sites` 为 INCLUDE 且站点识别不出时判不匹配；
+- `tags` 大小写不敏感；`names` 大小写不敏感子串，include 任一命中、exclude 命中即排除；
+- `hashes` 非空表示只允许这些 infohash（调试或「只辅种这几个」）。
+
+**过滤器作用在成员上**：同一内容可能同时存在于多台下载器，只有一台打了目标标签。
+扫描器因此先对每个种子成员做匹配、再在命中成员里按内容键分组选代表；否则代表
+恰好是另一台时会把整组误判掉。源表用 `member_downloaders` / `torrent_hashes`
+记录整组分布。
+
+**两级过滤时机**：L0 全部来自下载器列表字段，在导出 `.torrent` **之前**筛掉，
+把导出预算从「全库」压到「命中集」；解析后不再有额外过滤（`file_count` 维度已去掉）。
+
+### 1.3 增量与预算
+
+- **首次全量、后续只跑新增**（`only_new_since_last_run` 默认开）：任务从未有成功
+  批次时全量；之后只派发 `first_seen_at` 晚于上一次成功批次 `finished_at` 的源。
+  其余命中源在批次明细里记 `NOT_NEW`。
+- **已辅种账本** `cross_seed_source_state`（source_key × target_site）：执行收尾时
+  按候选终态 upsert（ADDED / EXISTS / FAILED）。`skip_seeded_sites` 开启时，该源在
+  所有目标站都 ADDED/EXISTS 就跳过（记 `ALREADY_SEEDED`）；任务新增站点后，该源在
+  新站没有记录，自动重新进入候选。
+- **批次级预算**（跨 tick 累计）：
+  - `max_sources_per_run`（默认 2000，0=不限）：单批最多派发多少源，超出记 `SOURCE_BUDGET`；
+  - `max_adds_per_run`（默认 50）：单批 ADD 名额，已派发未收尾的源也占名额，
+    超出记 `ADD_BUDGET`；
+  - `max_name_search_per_run`（默认 20）：批次内允许走名称召回层的源数，预算用尽
+    的子运行 `allow_name_search=False`，只走已知映射 + pieces-hash 索引，不搜站。
+- **索引优先**：索引层（IYUU 批量接口）一批 200 hash，7000 个做种约 36 次请求即可
+  覆盖全库；绝大多数源只走一次批量查询，不触发关键词搜索。
 
 ## 2. 三层召回
 
@@ -92,15 +172,19 @@
 | --- | --- | --- |
 | GET | `/api/v1/cross-seeding/summary` | 统计卡片 |
 | GET | `/api/v1/cross-seeding/sources` | 源种子列表 |
-| POST | `/api/v1/cross-seeding/sources/scan` | 扫描源种子（入队，202 + `scan_id`） |
+| POST | `/api/v1/cross-seeding/sources/scan` | 扫描源种子（入队，202 + `scan_id`；body 可带 `downloader_ids`） |
 | GET | `/api/v1/cross-seeding/sources/scan/{id}` | 扫描进度（前端轮询用） |
-| GET/POST | `/api/v1/cross-seeding/tasks` | 计划任务列表 / 新建 |
+| GET/POST | `/api/v1/cross-seeding/tasks` | 计划任务列表 / 新建（作用域字段：下载器集合、过滤器、预算） |
 | PUT | `/api/v1/cross-seeding/tasks/{id}` | 编辑（`If-Match` 版本） |
-| DELETE | `/api/v1/cross-seeding/tasks/{id}` | 删除任务定义（`If-Match`；历史记录保留） |
-| POST | `/api/v1/cross-seeding/tasks/{id}/run` | 立即执行（入队，202 + `run_id`） |
-| POST | `/api/v1/cross-seeding/preview` | 生成候选与 `plan_digest` |
+| DELETE | `/api/v1/cross-seeding/tasks/{id}` | 删除任务定义（`If-Match`；批次与历史记录保留） |
+| POST | `/api/v1/cross-seeding/tasks/scope-preview` | 按作用域**试算**：命中数 / 过滤原因 / 前 20 条样例（只读） |
+| POST | `/api/v1/cross-seeding/tasks/{id}/run` | 立即执行（入队一条批次，202 + `batch_id`） |
+| GET | `/api/v1/cross-seeding/batches` | 批次列表（可按 `task_id` / `result` 过滤） |
+| GET | `/api/v1/cross-seeding/batches/{id}` | 批次详情（统计、跳过原因、子运行、源处置明细） |
+| GET | `/api/v1/cross-seeding/sources/facets` | 过滤条件候选值：标签 / 分类 / 目录（读下载器列表，只读） |
+| POST | `/api/v1/cross-seeding/preview` | 单种子手动辅种：生成候选与 `plan_digest` |
 | POST | `/api/v1/cross-seeding/execute` | 按 `plan_digest` 执行 / 试运行（执行类 202 入队） |
-| GET | `/api/v1/cross-seeding/runs` | 执行记录（可按 `task_id` 过滤） |
+| GET | `/api/v1/cross-seeding/runs` | 执行记录（可按 `task_id` / `batch_id` 过滤） |
 | GET | `/api/v1/cross-seeding/runs/{id}` | 单条执行记录详情（前端轮询用） |
 | POST | `/api/v1/cross-seeding/runs/{id}/retry` | 重试失败候选（202 入队） |
 | POST | `/api/v1/cross-seeding/runs/{id}/reconcile` | 对账 |
@@ -161,7 +245,12 @@ driver 认领后执行扫描，把 `scanned / added / removed`、成功或失败
 
 ## 7. 数据库
 
-迁移 `0068_cross_seeding`（计划任务、执行记录、候选）与
+迁移 `0075_cross_seed_scope`（计划任务换作用域字段、删旧单源列，新增
+`cross_seed_batch` / `cross_seed_batch_item` / `cross_seed_source_state`，窗口唯一
+索引从 run 移到 batch，`cross_seed_source` 加 `first_seen_at` / `member_downloaders`
+/ `torrent_hashes`）。该功能此前未发布，升级时直接清空旧任务、不做回填。
+
+早期迁移：`0068_cross_seeding`（计划任务、执行记录、候选）与
 `0069_cross_seed_journal`（外部写 journal）、
 `0070_cross_seed_source_queue`（源种子落库 + 执行队列字段）、
 `0071_cross_seed_scan_job`（扫描任务队列）。
@@ -175,6 +264,19 @@ driver 认领后执行扫描，把 `scanned / added / removed`、成功或失败
 
 ## 8. 当前边界
 
+- **批次会跨多个 tick 推进**：driver 每轮把批次往前推一步（扫描 / 派发一片 /
+  检查收尾），派发每片默认 100 个源（`CrossSeedService.dispatch_limit`）；批次推进
+  结束即释放认领，下一轮继续。
+- **执行链抛异常会把运行收敛为 `CROSS_SEED_EXECUTION_FAILED`**：批次在等子运行
+  收尾，留一条永远 RUNNING 的记录会把整个批次卡死；失败运行仍可手动重试。
+- **主辅分离**（IYUU 的 `master`：扫 A/B 机、统一 ADD 到 C 保种机）尚未实现，
+  当前子运行仍 ADD 回源所在下载器，跨机路径映射留待单独一期。
+- **删除任务会终止其未完成批次**：批次的作用域（下载器、过滤器、预算）存在任务上，
+  任务被删后批次以 `CROSS_SEED_TASK_NOT_FOUND` 收敛；已完成批次与运行记录保留，
+  `task_id` 由外键置空。已派发出去的子运行仍会跑完（它们带着自己的源与候选上下文）。
+- 过滤器里的「类型」= 下载器分类（`categories`）；「单文件/多文件」维度未纳入。
+- 名称召回预算用尽的源不会被记成失败：它们照常派发，只是不带名称层，结果可能是
+  `SKIPPED`（无候选）；下一次「全量」批次仍会重新评估它们。
 - 没有全局「一键自动批准」开关：是否自动写下载器由每个任务的 `dry_run` 决定。
   统计卡与设置里的 `auto_approved` 是**派生值** —— 存在「启用中 + 定时 + 非试运行」
   的任务时为 `true`，避免页面显示「关闭」而实际到点会 ADD。

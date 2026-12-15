@@ -262,6 +262,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/cross-seeding/batches': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Batches */
+    get: operations['list_batches_api_v1_cross_seeding_batches_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/batches/{batch_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Batch */
+    get: operations['get_batch_api_v1_cross_seeding_batches__batch_id__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/cross-seeding/cache/clear': {
     parameters: {
       query?: never;
@@ -490,6 +524,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/cross-seeding/sources/facets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Source Facets
+     * @description 过滤条件的候选值：标签、分类、目录。只读下载器列表，不写库。
+     */
+    get: operations['get_source_facets_api_v1_cross_seeding_sources_facets_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/cross-seeding/sources/scan': {
     parameters: {
       query?: never;
@@ -553,6 +607,28 @@ export interface paths {
     put?: never;
     /** Create Task */
     post: operations['create_task_api_v1_cross_seeding_tasks_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/cross-seeding/tasks/scope-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview Scope
+     * @description 按作用域试算：命中多少、被哪条规则挡掉多少、样例是什么。
+     *
+     *     只读：不写扫描结果、不建批次、不碰下载器写入。
+     */
+    post: operations['preview_scope_api_v1_cross_seeding_tasks_scope_preview_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -3099,6 +3175,168 @@ export interface components {
       /** Watched Torrent Count */
       watched_torrent_count: number;
     };
+    /** CrossSeedBatchAcceptedResponse */
+    CrossSeedBatchAcceptedResponse: {
+      /**
+       * Accepted
+       * @default true
+       */
+      accepted: boolean;
+      /** Batch Id */
+      batch_id: string;
+      /** Detail */
+      detail?: string | null;
+      /** Status */
+      status?: string | null;
+    };
+    /** CrossSeedBatchDetailResponse */
+    CrossSeedBatchDetailResponse: {
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Downloader Ids */
+      downloader_ids?: string[];
+      /** Dry Run */
+      dry_run: boolean;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /**
+       * Item Total
+       * @default 0
+       */
+      item_total: number;
+      /** Items */
+      items?: components['schemas']['CrossSeedBatchItemResponse'][];
+      /** Phase */
+      phase: string;
+      /** Result */
+      result: string | null;
+      /** Runs */
+      runs?: components['schemas']['CrossSeedRunResponse'][];
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Skip Reasons */
+      skip_reasons?: {
+        [key: string]: number;
+      };
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Stats */
+      stats?: {
+        [key: string]: unknown;
+      };
+      /** Status */
+      status: string;
+      /** Target Sites */
+      target_sites?: string[];
+      /** Task Id */
+      task_id: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
+    /** CrossSeedBatchItemResponse */
+    CrossSeedBatchItemResponse: {
+      /** Run Id */
+      run_id?: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Skip Detail */
+      skip_detail?: string | null;
+      /** Skip Reason */
+      skip_reason: string;
+      /** Source Key */
+      source_key: string;
+      /** Source Name */
+      source_name: string;
+      /** State */
+      state: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /** CrossSeedBatchListResponse */
+    CrossSeedBatchListResponse: {
+      /** Items */
+      items: components['schemas']['CrossSeedBatchResponse'][];
+      /** Page */
+      page: number;
+      /** Page Size */
+      page_size: number;
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedBatchResponse */
+    CrossSeedBatchResponse: {
+      /** Catch Up Windows */
+      catch_up_windows: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Downloader Ids */
+      downloader_ids?: string[];
+      /** Dry Run */
+      dry_run: boolean;
+      /** Error Code */
+      error_code: string | null;
+      /** Error Detail */
+      error_detail: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: string;
+      /** Phase */
+      phase: string;
+      /** Result */
+      result: string | null;
+      /** Schedule Window End */
+      schedule_window_end: string | null;
+      /** Schedule Window Start */
+      schedule_window_start: string | null;
+      /** Skip Reasons */
+      skip_reasons?: {
+        [key: string]: number;
+      };
+      /**
+       * Started At
+       * Format: date-time
+       */
+      started_at: string;
+      /** Stats */
+      stats?: {
+        [key: string]: unknown;
+      };
+      /** Status */
+      status: string;
+      /** Target Sites */
+      target_sites?: string[];
+      /** Task Id */
+      task_id: string | null;
+      /** Trigger Kind */
+      trigger_kind: string;
+      /** Trigger Label */
+      trigger_label: string;
+    };
     /** CrossSeedCacheClearResponse */
     CrossSeedCacheClearResponse: {
       /** Cleared */
@@ -3212,6 +3450,24 @@ export interface components {
       run_id: string;
       /** Status */
       status?: string | null;
+    };
+    /** CrossSeedFacetResponse */
+    CrossSeedFacetResponse: {
+      /** Categories */
+      categories?: components['schemas']['CrossSeedFacetValue'][];
+      /** Paths */
+      paths?: components['schemas']['CrossSeedFacetValue'][];
+      /** Tags */
+      tags?: components['schemas']['CrossSeedFacetValue'][];
+      /** Total */
+      total: number;
+    };
+    /** CrossSeedFacetValue */
+    CrossSeedFacetValue: {
+      /** Count */
+      count: number;
+      /** Value */
+      value: string;
     };
     /** CrossSeedIndexProbeRequest */
     CrossSeedIndexProbeRequest: {
@@ -3449,6 +3705,13 @@ export interface components {
     };
     /** CrossSeedRunDetailResponse */
     CrossSeedRunDetailResponse: {
+      /**
+       * Allow Name Search
+       * @default true
+       */
+      allow_name_search: boolean;
+      /** Batch Id */
+      batch_id?: string | null;
       /** Candidates */
       candidates: components['schemas']['CrossSeedCandidateResponse'][];
       /** Catch Up Windows */
@@ -3514,6 +3777,13 @@ export interface components {
     };
     /** CrossSeedRunResponse */
     CrossSeedRunResponse: {
+      /**
+       * Allow Name Search
+       * @default true
+       */
+      allow_name_search: boolean;
+      /** Batch Id */
+      batch_id?: string | null;
       /** Catch Up Windows */
       catch_up_windows: number;
       /** Duration Ms */
@@ -3582,6 +3852,8 @@ export interface components {
       created_at: string;
       /** Detail */
       detail?: string | null;
+      /** Downloader Ids */
+      downloader_ids?: string[];
       /** Error Code */
       error_code?: string | null;
       /** Error Detail */
@@ -3608,6 +3880,62 @@ export interface components {
       status: string;
       /** Trigger Label */
       trigger_label: string;
+    };
+    /** CrossSeedScanRequest */
+    CrossSeedScanRequest: {
+      /** Downloader Ids */
+      downloader_ids?: string[];
+    };
+    /** CrossSeedScopePreviewRequest */
+    CrossSeedScopePreviewRequest: {
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters?: {
+        [key: string]: unknown;
+      };
+    };
+    /** CrossSeedScopePreviewResponse */
+    CrossSeedScopePreviewResponse: {
+      /** Considered */
+      considered: number;
+      /** Downloader Ids */
+      downloader_ids: string[];
+      /** Filtered */
+      filtered?: {
+        [key: string]: number;
+      };
+      /** Matched */
+      matched: number;
+      /** Samples */
+      samples?: components['schemas']['CrossSeedScopeSample'][];
+      /**
+       * Scanned At
+       * Format: date-time
+       */
+      scanned_at: string;
+      /** Sources */
+      sources: number;
+    };
+    /** CrossSeedScopeSample */
+    CrossSeedScopeSample: {
+      /** Downloader Name */
+      downloader_name?: string | null;
+      /**
+       * Member Count
+       * @default 1
+       */
+      member_count: number;
+      /** Name */
+      name: string;
+      /** Save Path */
+      save_path: string;
+      /** Site Key */
+      site_key?: string | null;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Source Key */
+      source_key: string;
     };
     /** CrossSeedSettingsResponse */
     CrossSeedSettingsResponse: {
@@ -3639,11 +3967,15 @@ export interface components {
       fingerprint?: {
         [key: string]: unknown;
       };
+      /** First Seen At */
+      first_seen_at?: string | null;
       /**
        * Member Count
        * @default 1
        */
       member_count: number;
+      /** Member Downloaders */
+      member_downloaders?: string[];
       /** Name */
       name: string;
       /** Save Path */
@@ -3662,6 +3994,8 @@ export interface components {
       strategies: string[];
       /** Torrent Hash */
       torrent_hash: string;
+      /** Torrent Hashes */
+      torrent_hashes?: string[];
     };
     /** CrossSeedSummaryResponse */
     CrossSeedSummaryResponse: {
@@ -3700,10 +4034,6 @@ export interface components {
        * @enum {string}
        */
       catch_up_mode: 'NONE' | 'SINGLE' | 'PER_WINDOW';
-      /** Content Fingerprint */
-      content_fingerprint?: {
-        [key: string]: unknown;
-      };
       /** Cron Expression */
       cron_expression?: string | null;
       /**
@@ -3713,6 +4043,21 @@ export interface components {
       dry_run: boolean;
       /** Interval Minutes */
       interval_minutes?: number | null;
+      /**
+       * Max Adds Per Run
+       * @default 50
+       */
+      max_adds_per_run: number;
+      /**
+       * Max Name Search Per Run
+       * @default 20
+       */
+      max_name_search_per_run: number;
+      /**
+       * Max Sources Per Run
+       * @default 2000
+       */
+      max_sources_per_run: number;
       /** Name */
       name: string;
       /**
@@ -3720,6 +4065,11 @@ export interface components {
        * @default true
        */
       notify: boolean;
+      /**
+       * Only New Since Last Run
+       * @default true
+       */
+      only_new_since_last_run: boolean;
       /**
        * Recall Strategy
        * @default AUTO
@@ -3732,20 +4082,17 @@ export interface components {
        * @enum {string}
        */
       schedule_mode: 'MANUAL' | 'CRON' | 'INTERVAL';
-      /** Source Downloader Id */
-      source_downloader_id: string;
-      /** Source Group */
-      source_group?: {
+      /**
+       * Skip Seeded Sites
+       * @default true
+       */
+      skip_seeded_sites: boolean;
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters?: {
         [key: string]: unknown;
       };
-      /** Source Key */
-      source_key?: string | null;
-      /** Source Save Path */
-      source_save_path: string;
-      /** Source Torrent Hash */
-      source_torrent_hash: string;
-      /** Source Torrent Name */
-      source_torrent_name: string;
       /** Target Sites */
       target_sites: string[];
     };
@@ -3775,10 +4122,6 @@ export interface components {
       catch_up_max_windows: number;
       /** Catch Up Mode */
       catch_up_mode: string;
-      /** Content Fingerprint */
-      content_fingerprint: {
-        [key: string]: unknown;
-      };
       /**
        * Created At
        * Format: date-time
@@ -3788,6 +4131,8 @@ export interface components {
       cron_expression: string | null;
       /** Dry Run */
       dry_run: boolean;
+      /** Filter Summary */
+      filter_summary?: string[];
       /** Id */
       id: string;
       /** Interval Minutes */
@@ -3802,30 +4147,32 @@ export interface components {
       last_run_at: string | null;
       /** Last Window At */
       last_window_at: string | null;
+      /** Max Adds Per Run */
+      max_adds_per_run: number;
+      /** Max Name Search Per Run */
+      max_name_search_per_run: number;
+      /** Max Sources Per Run */
+      max_sources_per_run: number;
       /** Name */
       name: string;
       /** Next Run At */
       next_run_at: string | null;
       /** Notify */
       notify: boolean;
+      /** Only New Since Last Run */
+      only_new_since_last_run: boolean;
       /** Recall Strategy */
       recall_strategy: string;
       /** Schedule Mode */
       schedule_mode: string;
-      /** Source Downloader Id */
-      source_downloader_id: string;
-      /** Source Group */
-      source_group: {
+      /** Skip Seeded Sites */
+      skip_seeded_sites: boolean;
+      /** Source Downloader Ids */
+      source_downloader_ids: string[];
+      /** Source Filters */
+      source_filters: {
         [key: string]: unknown;
       };
-      /** Source Key */
-      source_key: string;
-      /** Source Save Path */
-      source_save_path: string;
-      /** Source Torrent Hash */
-      source_torrent_hash: string;
-      /** Source Torrent Name */
-      source_torrent_name: string;
       /** Status */
       status: string;
       /** Target Sites */
@@ -3852,14 +4199,30 @@ export interface components {
       dry_run?: boolean | null;
       /** Interval Minutes */
       interval_minutes?: number | null;
+      /** Max Adds Per Run */
+      max_adds_per_run?: number | null;
+      /** Max Name Search Per Run */
+      max_name_search_per_run?: number | null;
+      /** Max Sources Per Run */
+      max_sources_per_run?: number | null;
       /** Name */
       name?: string | null;
       /** Notify */
       notify?: boolean | null;
+      /** Only New Since Last Run */
+      only_new_since_last_run?: boolean | null;
       /** Recall Strategy */
       recall_strategy?: ('AUTO' | 'PIECES_FIRST' | 'NAME_ONLY') | null;
       /** Schedule Mode */
       schedule_mode?: ('MANUAL' | 'CRON' | 'INTERVAL') | null;
+      /** Skip Seeded Sites */
+      skip_seeded_sites?: boolean | null;
+      /** Source Downloader Ids */
+      source_downloader_ids?: string[] | null;
+      /** Source Filters */
+      source_filters?: {
+        [key: string]: unknown;
+      } | null;
       /** Status */
       status?: ('ENABLED' | 'PAUSED') | null;
       /** Target Sites */
@@ -7188,6 +7551,77 @@ export interface operations {
       };
     };
   };
+  list_batches_api_v1_cross_seeding_batches_get: {
+    parameters: {
+      query?: {
+        task_id?: string | null;
+        result?: string | null;
+        page?: number;
+        page_size?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedBatchListResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_batch_api_v1_cross_seeding_batches__batch_id__get: {
+    parameters: {
+      query?: {
+        item_limit?: number;
+      };
+      header?: never;
+      path: {
+        batch_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedBatchDetailResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
   clear_cache_api_v1_cross_seeding_cache_clear_post: {
     parameters: {
       query?: never;
@@ -7476,6 +7910,7 @@ export interface operations {
     parameters: {
       query?: {
         task_id?: string | null;
+        batch_id?: string | null;
         source?: string | null;
         result?: string | null;
         target_site?: string | null;
@@ -7682,6 +8117,39 @@ export interface operations {
       };
     };
   };
+  get_source_facets_api_v1_cross_seeding_sources_facets_get: {
+    parameters: {
+      query?: {
+        downloader_ids?: string[] | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedFacetResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
   scan_sources_api_v1_cross_seeding_sources_scan_post: {
     parameters: {
       query?: never;
@@ -7694,7 +8162,11 @@ export interface operations {
         packbreaker_csrf?: string | null;
       };
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        'application/json': components['schemas']['CrossSeedScanRequest'] | null;
+      };
+    };
     responses: {
       /** @description Successful Response */
       202: {
@@ -7855,6 +8327,44 @@ export interface operations {
       };
     };
   };
+  preview_scope_api_v1_cross_seeding_tasks_scope_preview_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CrossSeedScopePreviewRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CrossSeedScopePreviewResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
   get_task_api_v1_cross_seeding_tasks__task_id__get: {
     parameters: {
       query?: never;
@@ -7988,7 +8498,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['CrossSeedExecuteResponse'];
+          'application/json': components['schemas']['CrossSeedBatchAcceptedResponse'];
         };
       };
       /** @description Validation Error */

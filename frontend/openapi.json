@@ -1762,6 +1762,493 @@
         "title": "CoverageSummaryResponse",
         "type": "object"
       },
+      "CrossSeedBatchAcceptedResponse": {
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "batch_id"
+        ],
+        "title": "CrossSeedBatchAcceptedResponse",
+        "type": "object"
+      },
+      "CrossSeedBatchDetailResponse": {
+        "properties": {
+          "catch_up_windows": {
+            "title": "Catch Up Windows",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downloader Ids",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_total": {
+            "default": 0,
+            "title": "Item Total",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedBatchItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedRunResponse"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "schedule_window_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Window End"
+          },
+          "schedule_window_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Window Start"
+          },
+          "skip_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skip Reasons",
+            "type": "object"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "title": "Stats",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_sites": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Sites",
+            "type": "array"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "trigger_label": {
+            "title": "Trigger Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "trigger_label",
+          "trigger_kind",
+          "schedule_window_start",
+          "schedule_window_end",
+          "catch_up_windows",
+          "status",
+          "phase",
+          "dry_run",
+          "result",
+          "error_code",
+          "error_detail",
+          "started_at",
+          "finished_at",
+          "created_at"
+        ],
+        "title": "CrossSeedBatchDetailResponse",
+        "type": "object"
+      },
+      "CrossSeedBatchItemResponse": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "skip_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Detail"
+          },
+          "skip_reason": {
+            "title": "Skip Reason",
+            "type": "string"
+          },
+          "source_key": {
+            "title": "Source Key",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_key",
+          "source_name",
+          "size_bytes",
+          "state",
+          "skip_reason",
+          "updated_at"
+        ],
+        "title": "CrossSeedBatchItemResponse",
+        "type": "object"
+      },
+      "CrossSeedBatchListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedBatchResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "CrossSeedBatchListResponse",
+        "type": "object"
+      },
+      "CrossSeedBatchResponse": {
+        "properties": {
+          "catch_up_windows": {
+            "title": "Catch Up Windows",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downloader Ids",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "schedule_window_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Window End"
+          },
+          "schedule_window_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Window Start"
+          },
+          "skip_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skip Reasons",
+            "type": "object"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "title": "Stats",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_sites": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Sites",
+            "type": "array"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "trigger_label": {
+            "title": "Trigger Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "trigger_label",
+          "trigger_kind",
+          "schedule_window_start",
+          "schedule_window_end",
+          "catch_up_windows",
+          "status",
+          "phase",
+          "dry_run",
+          "result",
+          "error_code",
+          "error_detail",
+          "started_at",
+          "finished_at",
+          "created_at"
+        ],
+        "title": "CrossSeedBatchResponse",
+        "type": "object"
+      },
       "CrossSeedCacheClearResponse": {
         "properties": {
           "cleared": {
@@ -2103,6 +2590,58 @@
           "run_id"
         ],
         "title": "CrossSeedExecuteResponse",
+        "type": "object"
+      },
+      "CrossSeedFacetResponse": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedFacetValue"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedFacetValue"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedFacetValue"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "CrossSeedFacetResponse",
+        "type": "object"
+      },
+      "CrossSeedFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "CrossSeedFacetValue",
         "type": "object"
       },
       "CrossSeedIndexProbeRequest": {
@@ -2593,6 +3132,22 @@
       },
       "CrossSeedRunDetailResponse": {
         "properties": {
+          "allow_name_search": {
+            "default": true,
+            "title": "Allow Name Search",
+            "type": "boolean"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/CrossSeedCandidateResponse"
@@ -2827,6 +3382,22 @@
       },
       "CrossSeedRunResponse": {
         "properties": {
+          "allow_name_search": {
+            "default": true,
+            "title": "Allow Name Search",
+            "type": "boolean"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "catch_up_windows": {
             "title": "Catch Up Windows",
             "type": "integer"
@@ -3041,6 +3612,13 @@
             ],
             "title": "Detail"
           },
+          "downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downloader Ids",
+            "type": "array"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -3130,6 +3708,148 @@
         "title": "CrossSeedScanJobResponse",
         "type": "object"
       },
+      "CrossSeedScanRequest": {
+        "properties": {
+          "downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downloader Ids",
+            "type": "array"
+          }
+        },
+        "title": "CrossSeedScanRequest",
+        "type": "object"
+      },
+      "CrossSeedScopePreviewRequest": {
+        "properties": {
+          "source_downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Source Downloader Ids",
+            "type": "array"
+          },
+          "source_filters": {
+            "additionalProperties": true,
+            "title": "Source Filters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source_downloader_ids"
+        ],
+        "title": "CrossSeedScopePreviewRequest",
+        "type": "object"
+      },
+      "CrossSeedScopePreviewResponse": {
+        "properties": {
+          "considered": {
+            "title": "Considered",
+            "type": "integer"
+          },
+          "downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downloader Ids",
+            "type": "array"
+          },
+          "filtered": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Filtered",
+            "type": "object"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSeedScopeSample"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "scanned_at": {
+            "format": "date-time",
+            "title": "Scanned At",
+            "type": "string"
+          },
+          "sources": {
+            "title": "Sources",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "downloader_ids",
+          "considered",
+          "matched",
+          "sources",
+          "scanned_at"
+        ],
+        "title": "CrossSeedScopePreviewResponse",
+        "type": "object"
+      },
+      "CrossSeedScopeSample": {
+        "properties": {
+          "downloader_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloader Name"
+          },
+          "member_count": {
+            "default": 1,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "save_path": {
+            "title": "Save Path",
+            "type": "string"
+          },
+          "site_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Key"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_key": {
+            "title": "Source Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_key",
+          "name",
+          "save_path",
+          "size_bytes"
+        ],
+        "title": "CrossSeedScopeSample",
+        "type": "object"
+      },
       "CrossSeedSettingsResponse": {
         "properties": {
           "auto_approved": {
@@ -3197,10 +3917,29 @@
             "title": "Fingerprint",
             "type": "object"
           },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
           "member_count": {
             "default": 1,
             "title": "Member Count",
             "type": "integer"
+          },
+          "member_downloaders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Member Downloaders",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -3250,6 +3989,13 @@
           "torrent_hash": {
             "title": "Torrent Hash",
             "type": "string"
+          },
+          "torrent_hashes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Torrent Hashes",
+            "type": "array"
           }
         },
         "required": [
@@ -3340,11 +4086,6 @@
             "title": "Catch Up Mode",
             "type": "string"
           },
-          "content_fingerprint": {
-            "additionalProperties": true,
-            "title": "Content Fingerprint",
-            "type": "object"
-          },
           "cron_expression": {
             "anyOf": [
               {
@@ -3374,6 +4115,27 @@
             ],
             "title": "Interval Minutes"
           },
+          "max_adds_per_run": {
+            "default": 50,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Adds Per Run",
+            "type": "integer"
+          },
+          "max_name_search_per_run": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Max Name Search Per Run",
+            "type": "integer"
+          },
+          "max_sources_per_run": {
+            "default": 2000,
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Max Sources Per Run",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
@@ -3383,6 +4145,11 @@
           "notify": {
             "default": true,
             "title": "Notify",
+            "type": "boolean"
+          },
+          "only_new_since_last_run": {
+            "default": true,
+            "title": "Only New Since Last Run",
             "type": "boolean"
           },
           "recall_strategy": {
@@ -3405,45 +4172,24 @@
             "title": "Schedule Mode",
             "type": "string"
           },
-          "source_downloader_id": {
-            "maxLength": 36,
-            "minLength": 1,
-            "title": "Source Downloader Id",
-            "type": "string"
+          "skip_seeded_sites": {
+            "default": true,
+            "title": "Skip Seeded Sites",
+            "type": "boolean"
           },
-          "source_group": {
+          "source_downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Source Downloader Ids",
+            "type": "array"
+          },
+          "source_filters": {
             "additionalProperties": true,
-            "title": "Source Group",
+            "title": "Source Filters",
             "type": "object"
-          },
-          "source_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Key"
-          },
-          "source_save_path": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Source Save Path",
-            "type": "string"
-          },
-          "source_torrent_hash": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Source Torrent Hash",
-            "type": "string"
-          },
-          "source_torrent_name": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Source Torrent Name",
-            "type": "string"
           },
           "target_sites": {
             "items": {
@@ -3456,10 +4202,7 @@
         },
         "required": [
           "name",
-          "source_downloader_id",
-          "source_torrent_hash",
-          "source_torrent_name",
-          "source_save_path",
+          "source_downloader_ids",
           "target_sites"
         ],
         "title": "CrossSeedTaskCreateRequest",
@@ -3528,11 +4271,6 @@
             "title": "Catch Up Mode",
             "type": "string"
           },
-          "content_fingerprint": {
-            "additionalProperties": true,
-            "title": "Content Fingerprint",
-            "type": "object"
-          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3552,6 +4290,13 @@
           "dry_run": {
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "filter_summary": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Filter Summary",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -3615,6 +4360,18 @@
             ],
             "title": "Last Window At"
           },
+          "max_adds_per_run": {
+            "title": "Max Adds Per Run",
+            "type": "integer"
+          },
+          "max_name_search_per_run": {
+            "title": "Max Name Search Per Run",
+            "type": "integer"
+          },
+          "max_sources_per_run": {
+            "title": "Max Sources Per Run",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3635,6 +4392,10 @@
             "title": "Notify",
             "type": "boolean"
           },
+          "only_new_since_last_run": {
+            "title": "Only New Since Last Run",
+            "type": "boolean"
+          },
           "recall_strategy": {
             "title": "Recall Strategy",
             "type": "string"
@@ -3643,30 +4404,21 @@
             "title": "Schedule Mode",
             "type": "string"
           },
-          "source_downloader_id": {
-            "title": "Source Downloader Id",
-            "type": "string"
+          "skip_seeded_sites": {
+            "title": "Skip Seeded Sites",
+            "type": "boolean"
           },
-          "source_group": {
+          "source_downloader_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Downloader Ids",
+            "type": "array"
+          },
+          "source_filters": {
             "additionalProperties": true,
-            "title": "Source Group",
+            "title": "Source Filters",
             "type": "object"
-          },
-          "source_key": {
-            "title": "Source Key",
-            "type": "string"
-          },
-          "source_save_path": {
-            "title": "Source Save Path",
-            "type": "string"
-          },
-          "source_torrent_hash": {
-            "title": "Source Torrent Hash",
-            "type": "string"
-          },
-          "source_torrent_name": {
-            "title": "Source Torrent Name",
-            "type": "string"
           },
           "status": {
             "title": "Status",
@@ -3692,13 +4444,13 @@
         "required": [
           "id",
           "name",
-          "source_key",
-          "source_downloader_id",
-          "source_torrent_hash",
-          "source_torrent_name",
-          "source_save_path",
-          "source_group",
-          "content_fingerprint",
+          "source_downloader_ids",
+          "source_filters",
+          "max_sources_per_run",
+          "max_adds_per_run",
+          "max_name_search_per_run",
+          "skip_seeded_sites",
+          "only_new_since_last_run",
           "recall_strategy",
           "target_sites",
           "schedule_mode",
@@ -3801,6 +4553,45 @@
             ],
             "title": "Interval Minutes"
           },
+          "max_adds_per_run": {
+            "anyOf": [
+              {
+                "maximum": 500.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Adds Per Run"
+          },
+          "max_name_search_per_run": {
+            "anyOf": [
+              {
+                "maximum": 500.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Name Search Per Run"
+          },
+          "max_sources_per_run": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Sources Per Run"
+          },
           "name": {
             "anyOf": [
               {
@@ -3824,6 +4615,17 @@
               }
             ],
             "title": "Notify"
+          },
+          "only_new_since_last_run": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Only New Since Last Run"
           },
           "recall_strategy": {
             "anyOf": [
@@ -3856,6 +4658,45 @@
               }
             ],
             "title": "Schedule Mode"
+          },
+          "skip_seeded_sites": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Seeded Sites"
+          },
+          "source_downloader_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Downloader Ids"
+          },
+          "source_filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Filters"
           },
           "status": {
             "anyOf": [
@@ -13153,6 +13994,181 @@
         ]
       }
     },
+    "/api/v1/cross-seeding/batches": {
+      "get": {
+        "operationId": "list_batches_api_v1_cross_seeding_batches_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossSeedBatchListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Batches",
+        "tags": [
+          "cross-seeding"
+        ]
+      }
+    },
+    "/api/v1/cross-seeding/batches/{batch_id}": {
+      "get": {
+        "operationId": "get_batch_api_v1_cross_seeding_batches__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item_limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Item Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossSeedBatchDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Batch",
+        "tags": [
+          "cross-seeding"
+        ]
+      }
+    },
     "/api/v1/cross-seeding/cache/clear": {
       "post": {
         "operationId": "clear_cache_api_v1_cross_seeding_cache_clear_post",
@@ -13812,6 +14828,23 @@
           },
           {
             "in": "query",
+            "name": "batch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "source",
             "required": false,
             "schema": {
@@ -14323,6 +15356,75 @@
         ]
       }
     },
+    "/api/v1/cross-seeding/sources/facets": {
+      "get": {
+        "description": "过滤条件的候选值：标签、分类、目录。只读下载器列表，不写库。",
+        "operationId": "get_source_facets_api_v1_cross_seeding_sources_facets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "downloader_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Downloader Ids"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossSeedFacetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Source Facets",
+        "tags": [
+          "cross-seeding"
+        ]
+      }
+    },
     "/api/v1/cross-seeding/sources/scan": {
       "post": {
         "operationId": "scan_sources_api_v1_cross_seeding_sources_scan_post",
@@ -14376,6 +15478,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CrossSeedScanRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -14711,6 +15830,98 @@
           }
         },
         "summary": "Create Task",
+        "tags": [
+          "cross-seeding"
+        ]
+      }
+    },
+    "/api/v1/cross-seeding/tasks/scope-preview": {
+      "post": {
+        "description": "按作用域试算：命中多少、被哪条规则挡掉多少、样例是什么。\n\n只读：不写扫描结果、不建批次、不碰下载器写入。",
+        "operationId": "preview_scope_api_v1_cross_seeding_tasks_scope_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_csrf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Csrf"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrossSeedScopePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossSeedScopePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Scope",
         "tags": [
           "cross-seeding"
         ]
@@ -15059,7 +16270,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CrossSeedExecuteResponse"
+                  "$ref": "#/components/schemas/CrossSeedBatchAcceptedResponse"
                 }
               }
             },

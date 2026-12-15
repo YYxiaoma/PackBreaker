@@ -11,12 +11,18 @@ from backend.app.application.errors import ApplicationError
 
 _EXPLICIT_TASK: dict[str, Any] = {
     "name": "任务 A",
-    "source_downloader_id": "dl-1",
-    "source_torrent_hash": "hash-1",
-    "source_torrent_name": "Movie.A.2024.1080p",
-    "source_save_path": "/downloads/Movie.A.2024",
+    "source_downloader_ids": ["dl-1", "dl-2"],
+    "source_filters": {
+        "tags": ["保种"],
+        "paths": {"exclude": ["/downloads/tmp"]},
+    },
     "target_sites": ["mteam"],
     "recall_strategy": "NAME_ONLY",
+    "max_sources_per_run": 500,
+    "max_adds_per_run": 20,
+    "max_name_search_per_run": 10,
+    "skip_seeded_sites": False,
+    "only_new_since_last_run": False,
     "schedule_mode": "CRON",
     "cron_expression": "0 4 * * *",
     "dry_run": True,
@@ -30,6 +36,14 @@ def _created() -> dict[str, Any]:
 
 def test_create_keeps_explicit_values() -> None:
     values = _created()
+    assert values["source_downloader_ids"] == ["dl-1", "dl-2"]
+    assert values["source_filters"]["tags"]["values"] == ["保种"]
+    assert values["source_filters"]["paths"]["exclude"] == ["/downloads/tmp"]
+    assert values["max_sources_per_run"] == 500
+    assert values["max_adds_per_run"] == 20
+    assert values["max_name_search_per_run"] == 10
+    assert values["skip_seeded_sites"] is False
+    assert values["only_new_since_last_run"] is False
     assert values["recall_strategy"] == "NAME_ONLY"
     assert values["schedule_mode"] == "CRON"
     assert values["cron_expression"] == "0 4 * * *"
@@ -42,13 +56,18 @@ def test_create_defaults_when_optional_fields_omitted() -> None:
     values = _task_payload(
         {
             "name": "任务 B",
-            "source_downloader_id": "dl-1",
-            "source_torrent_hash": "hash-1",
-            "source_torrent_name": "Movie.B",
-            "source_save_path": "/downloads/Movie.B",
+            "source_downloader_ids": ["dl-1"],
             "target_sites": ["mteam"],
         }
     )
+    assert values["source_filters"]["hashes"] == []
+    assert values["source_filters"]["tags"]["values"] == []
+    assert values["max_sources_per_run"] == 2000
+    assert values["max_adds_per_run"] == 50
+    assert values["max_name_search_per_run"] == 20
+    assert values["skip_seeded_sites"] is True
+    # 首次批次必须全量，后续只跑新增（由批次扫描判断「上次成功批次」）
+    assert values["only_new_since_last_run"] is True
     assert values["recall_strategy"] == "AUTO"
     assert values["schedule_mode"] == "MANUAL"
     assert values["cron_expression"] is None
@@ -122,3 +141,34 @@ def test_partial_cron_update_requires_valid_expression() -> None:
 def test_partial_strategy_update_rejects_unknown_value() -> None:
     with pytest.raises(ApplicationError):
         _task_payload({"recall_strategy": "BOGUS"}, partial=True, current=_created())
+
+
+def test_scope_requires_downloaders() -> None:
+    with pytest.raises(ApplicationError):
+        _task_payload({"name": "空范围", "source_downloader_ids": [], "target_sites": ["mteam"]})
+
+
+def test_invalid_filter_is_rejected_with_stable_code() -> None:
+    with pytest.raises(ApplicationError) as excinfo:
+        _task_payload(
+            {
+                "name": "坏过滤",
+                "source_downloader_ids": ["dl-1"],
+                "source_filters": {"tags": {"mode": "MAYBE", "values": []}},
+                "target_sites": ["mteam"],
+            }
+        )
+    assert excinfo.value.code == "CROSS_SEED_FILTER_INVALID"
+
+
+def test_budget_bounds_are_enforced() -> None:
+    with pytest.raises(ApplicationError):
+        _task_payload(
+            {
+                "name": "越界",
+                "source_downloader_ids": ["dl-1"],
+                "source_filters": {},
+                "target_sites": ["mteam"],
+                "max_adds_per_run": 0,
+            }
+        )

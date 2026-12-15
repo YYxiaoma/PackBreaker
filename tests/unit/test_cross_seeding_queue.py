@@ -8,23 +8,25 @@ driver 认领后排他、失败隔离、试运行不写下载器。
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.application.cross_seeding import CrossSeedService
 from backend.app.application.cross_seeding_driver import CrossSeedDriver
+from backend.app.application.cross_seeding_sources import ScanOutcome
 from backend.app.infrastructure.persistence.base import Base
 from backend.app.infrastructure.persistence.database import (
     create_session_factory,
     create_sqlite_engine,
 )
 from backend.app.infrastructure.persistence.models import (
-    CrossSeedCandidate,
     CrossSeedRun,
     CrossSeedSource,
+    CrossSeedSourceState,
+    CrossSeedTask,
 )
 
 
@@ -57,10 +59,29 @@ class _FakeScanner:
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
         self.calls = 0
+        self.filters: list[Any] = []
 
-    async def scan(self) -> list[dict[str, Any]]:
+    async def scan(self, **_kwargs: Any) -> list[dict[str, Any]]:
         self.calls += 1
         return list(self.items)
+
+    async def scan_with_stats(
+        self,
+        *,
+        downloader_ids: Any = None,
+        source_filter: Any = None,
+        max_export: Any = None,
+    ) -> ScanOutcome:
+        self.calls += 1
+        self.filters.append(source_filter)
+        scope = tuple(downloader_ids or ()) if downloader_ids else ("downloader-a",)
+        return ScanOutcome(
+            items=list(self.items),
+            filtered={},
+            downloader_ids=scope,
+            considered=len(self.items),
+            matched=len(self.items),
+        )
 
 
 class _FakeMatching:
@@ -75,6 +96,7 @@ class _FakeMatching:
         *,
         strategy: str,
         dry_run: bool,
+        allow_name_search: bool = True,
     ) -> dict[str, Any]:
         self.calls.append(
             {
@@ -89,10 +111,15 @@ class _FakeMatching:
 
 class _FakeExecution:
     def __init__(
-        self, factory: sessionmaker[Session], *, fail_run_ids: set[str] | None = None
+        self,
+        factory: sessionmaker[Session],
+        *,
+        fail_run_ids: set[str] | None = None,
+        fail_all: bool = False,
     ) -> None:
         self._factory = factory
         self._fail = fail_run_ids or set()
+        self._fail_all = fail_all
         self.calls: list[dict[str, Any]] = []
 
     async def execute_candidates(
@@ -105,7 +132,7 @@ class _FakeExecution:
                 "candidate_ids": [item["id"] for item in candidates],
             }
         )
-        if run_id in self._fail:
+        if self._fail_all or run_id in self._fail:
             raise RuntimeError("synthetic failure")
         with self._factory() as session:
             run = session.get(CrossSeedRun, run_id)
@@ -134,7 +161,7 @@ def _plan() -> dict[str, Any]:
                 "reason": None,
             }
         ],
-        "source_key": "k1",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "strategy": "AUTO",
         "dry_run": False,
@@ -144,11 +171,7 @@ def _plan() -> dict[str, Any]:
 def _task_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "name": "电影A辅种",
-        "source_key": "k1",
-        "source_downloader_id": "downloader-a",
-        "source_torrent_hash": "a" * 40,
-        "source_torrent_name": "Movie.A.2024.1080p",
-        "source_save_path": "/downloads/Movie.A.2024",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "recall_strategy": "AUTO",
         "schedule_mode": "MANUAL",
@@ -169,6 +192,19 @@ def _wire(service: CrossSeedService, **parts: Any) -> None:
 
 def _service(factory: sessionmaker[Session]) -> CrossSeedService:
     return CrossSeedService(factory)
+
+
+def _boot(
+    tmp_path: Path, items: list[dict[str, Any]] | None = None
+) -> tuple[CrossSeedService, _FakeMatching, _FakeExecution]:
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner(items or [_source("k1", "电影A", 100)]))
+    matching = _FakeMatching(_plan())
+    execution = _FakeExecution(factory)
+    _wire(service, matching=matching, execution=execution)
+    asyncio.run(service.scan_sources())
+    return service, matching, execution
 
 
 def test_scanned_sources_persist_across_instances(tmp_path: Path) -> None:
@@ -208,6 +244,22 @@ def test_rescan_preserves_manual_status_and_drops_missing_sources(tmp_path: Path
     assert items["k1"]["status"] == "IGNORED"
 
 
+def test_rescan_in_one_scope_keeps_sources_of_other_downloaders(tmp_path: Path) -> None:
+    """范围化扫描不能把「没扫到的下载器」的源当成消失删掉。"""
+
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    other = {**_source("k9", "电影Z", 300), "downloader_id": "downloader-b"}
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100), other]))
+    asyncio.run(service.scan_sources())
+
+    # 只扫 downloder-a：k9 属于 downloder-b，应原样保留
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    asyncio.run(service.scan_sources())
+
+    assert {item["source_key"] for item in service.list_sources()} == {"k1", "k9"}
+
+
 def test_empty_scan_does_not_wipe_source_list(tmp_path: Path) -> None:
     factory = _factory(tmp_path)
     service = _service(factory)
@@ -221,145 +273,208 @@ def test_empty_scan_does_not_wipe_source_list(tmp_path: Path) -> None:
     assert len(service.list_sources()) == 2
 
 
-def test_run_task_now_enqueues_without_executing(tmp_path: Path) -> None:
-    factory = _factory(tmp_path)
-    service = _service(factory)
-    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
-    matching = _FakeMatching(_plan())
-    _wire(service, matching=matching)
-    execution = _FakeExecution(factory)
-    _wire(service, execution=execution)
-    asyncio.run(service.scan_sources())
+def test_run_task_now_creates_batch_without_executing(tmp_path: Path) -> None:
+    service, matching, execution = _boot(tmp_path)
     task = service.create_task(_task_payload())
 
     result = asyncio.run(service.run_task_now(task["id"]))
     assert result["status"] == "RUNNING"
-    assert result["result"] is None
-    # 关键：HTTP 侧不再同步跑执行链
+    # HTTP 侧既不召回也不执行：先落批次，等 driver 推进
     assert execution.calls == []
-    # 召回也推迟到 driver（否则计划任务仍会阻塞请求）
     assert matching.calls == []
 
-    run = service.get_run(result["run_id"])
-    assert run["status"] == "RUNNING"
-    assert run["task_id"] == task["id"]
+    batch = service.get_batch(result["batch_id"])
+    assert batch["status"] == "RUNNING"
+    assert batch["phase"] == "SCAN"
+    assert batch["task_id"] == task["id"]
+    assert batch["runs"] == []
+    assert batch["item_total"] == 0
 
-    # 同一分钟内重复点击合并到同一条运行记录
+    # 同一分钟内重复点击合并到同一条批次
     again = asyncio.run(service.run_task_now(task["id"]))
-    assert again["run_id"] == result["run_id"]
+    assert again["batch_id"] == result["batch_id"]
 
 
-def test_claim_run_is_exclusive_within_stale_window(tmp_path: Path) -> None:
-    factory = _factory(tmp_path)
-    service = _service(factory)
-    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
-    _wire(service, matching=_FakeMatching(_plan()))
-    _wire(service, execution=_FakeExecution(factory))
-    asyncio.run(service.scan_sources())
+def test_driver_scans_dispatches_and_executes_each_source(tmp_path: Path) -> None:
+    service, matching, execution = _boot(
+        tmp_path, [_source("k1", "电影A", 100), _source("k2", "电影B", 200)]
+    )
     task = service.create_task(_task_payload())
-    run_id = asyncio.run(service.run_task_now(task["id"]))["run_id"]
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
 
-    assert service.list_runnable_run_ids(limit=4) == (run_id,)
-    assert service.claim_run(run_id) is True
-    assert service.claim_run(run_id) is False
+    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4, batch_limit=2)
+    asyncio.run(driver.run_once())  # 扫描 + 派发 + 执行子运行
+    asyncio.run(driver.run_once())  # 收尾批次
 
-
-def test_driver_claims_builds_plan_and_executes(tmp_path: Path) -> None:
-    factory = _factory(tmp_path)
-    service = _service(factory)
-    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
-    matching = _FakeMatching(_plan())
-    execution = _FakeExecution(factory)
-    _wire(service, matching=matching)
-    _wire(service, execution=execution)
-    asyncio.run(service.scan_sources())
-    task = service.create_task(_task_payload())
-    run_id = asyncio.run(service.run_task_now(task["id"]))["run_id"]
-
-    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4, stale_seconds=600)
-    completed = asyncio.run(driver.run_once())
-
-    assert completed == 1
-    assert [call["source_key"] for call in matching.calls] == ["k1"]
-    assert execution.calls[0]["run_id"] == run_id
-    detail = service.get_run(run_id)
-    assert detail["status"] == "COMPLETED"
-    assert detail["result"] == "SUCCESS"
-    # 候选由 driver 召回后落库，预览 id 与执行 id 一致
-    assert [item["remote_torrent_id"] for item in detail["candidates"]] == ["1001"]
-
-    with factory() as session:
-        stored = session.scalars(
-            select(CrossSeedCandidate).where(CrossSeedCandidate.run_id == run_id)
-        ).all()
-        assert len(stored) == 1
+    batch = service.get_batch(batch_id)
+    assert batch["status"] == "COMPLETED"
+    assert batch["result"] == "SUCCESS"
+    assert batch["stats"]["sources"] == 2
+    assert batch["stats"]["runs"] == 2
+    assert batch["stats"]["added"] == 2
+    assert sorted(call["source_key"] for call in matching.calls) == ["k1", "k2"]
+    assert len(execution.calls) == 2
 
 
-def test_driver_dry_run_task_skips_downloader_writes(tmp_path: Path) -> None:
-    factory = _factory(tmp_path)
-    service = _service(factory)
-    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
-    _wire(service, matching=_FakeMatching(_plan()))
-    execution = _FakeExecution(factory)
-    _wire(service, execution=execution)
-    asyncio.run(service.scan_sources())
+def test_driver_dry_run_batch_skips_downloader_writes(tmp_path: Path) -> None:
+    service, _matching, execution = _boot(tmp_path)
     task = service.create_task(_task_payload(dry_run=True))
-    run_id = asyncio.run(service.run_task_now(task["id"]))["run_id"]
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
 
     driver = CrossSeedDriver(service, interval_seconds=1.0)
     asyncio.run(driver.run_once())
-
-    detail = service.get_run(run_id)
-    assert detail["result"] == "DRY_RUN"
-    assert detail["status"] == "COMPLETED"
-    assert execution.calls == []
-
-
-def test_driver_isolates_failed_run_and_keeps_it_retryable(tmp_path: Path) -> None:
-    factory = _factory(tmp_path)
-    service = _service(factory)
-    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
-    _wire(service, matching=_FakeMatching(_plan()))
-    _wire(service, execution=_FakeExecution(factory))
-    asyncio.run(service.scan_sources())
-    first = service.create_task(_task_payload(name="任务一"))
-    second = service.create_task(_task_payload(name="任务二"))
-    first_run = asyncio.run(service.run_task_now(first["id"]))["run_id"]
-    second_run = asyncio.run(service.run_task_now(second["id"]))["run_id"]
-    _wire(service, execution=_FakeExecution(factory, fail_run_ids={first_run}))
-
-    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4)
     asyncio.run(driver.run_once())
 
-    # 第一条抛错不能拖停第二条
-    assert service.get_run(second_run)["status"] == "COMPLETED"
-    assert driver.state.last_error_type == "RuntimeError"
-    # 失败的那条保持未收尾，认领超时后会被重新推进，不会永久卡死
-    failed = service.get_run(first_run)
-    assert failed["status"] == "RUNNING"
-    assert failed["finished_at"] is None
+    batch = service.get_batch(batch_id)
+    assert batch["result"] == "DRY_RUN"
+    assert batch["status"] == "COMPLETED"
+    assert execution.calls == []
+    assert batch["runs"][0]["result"] == "DRY_RUN"
 
 
-def test_missing_task_aborts_run_instead_of_spinning(tmp_path: Path) -> None:
+def test_failed_run_is_isolated_and_batch_still_finishes(tmp_path: Path) -> None:
     factory = _factory(tmp_path)
     service = _service(factory)
     _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
     _wire(service, matching=_FakeMatching(_plan()))
-    _wire(service, execution=_FakeExecution(factory))
+    _wire(service, execution=_FakeExecution(factory, fail_all=True))
     asyncio.run(service.scan_sources())
     task = service.create_task(_task_payload())
-    run_id = asyncio.run(service.run_task_now(task["id"]))["run_id"]
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
 
-    with factory() as session:
-        row = session.get(CrossSeedRun, run_id)
-        assert row is not None
-        row.task_id = None
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(batch_id)
+    # 执行链抛异常也必须把运行收敛，否则批次永远等不到收尾
+    assert batch["status"] == "COMPLETED"
+    assert batch["stats"]["failed"] == 1
+    assert batch["runs"][0]["error_code"] == "CROSS_SEED_EXECUTION_FAILED"
+    # 失败运行仍可重试：批次收尾不吞掉错误
+    assert batch["result"] == "FAILED"
+
+
+def test_missing_task_aborts_batch_instead_of_spinning(tmp_path: Path) -> None:
+    service, _matching, _execution = _boot(tmp_path)
+    task = service.create_task(_task_payload())
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+
+    with service._session_factory() as session:  # noqa: SLF001 - 测试直接删任务
+        session.delete(session.get(CrossSeedTask, task["id"]))
         session.commit()
 
     driver = CrossSeedDriver(service, interval_seconds=1.0)
     asyncio.run(driver.run_once())
 
-    detail = service.get_run(run_id)
-    assert detail["status"] == "COMPLETED"
-    assert detail["result"] == "FAILED"
-    assert detail["error_code"] == "CROSS_SEED_TASK_NOT_FOUND"
+    batch = service.get_batch(batch_id)
+    assert batch["status"] == "FAILED"
+    assert batch["error_code"] == "CROSS_SEED_TASK_NOT_FOUND"
+
+
+def test_filtered_batch_scan_does_not_prune_unmatched_sources(tmp_path: Path) -> None:
+    """带过滤的批次扫描结果是子集，不能把被过滤掉的源当「消失」删掉。"""
+
+    service, matching, _execution = _boot(
+        tmp_path, [_source("k1", "电影A", 100), _source("k2", "电影B", 200)]
+    )
+    assert len(service.list_sources()) == 2
+    task = service.create_task(_task_payload(source_filters={"hashes": ["k1" * 8]}))
+    # 真实扫描器会按过滤条件只返回命中的子集；这里用只含 k1 的假扫描器模拟
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(batch_id)
+    assert batch["stats"]["matched"] == 1
+    # 没被这次过滤命中的 k2 仍在库里
+    keys = {item["source_key"] for item in service.list_sources()}
+    assert {"k1", "k2"} <= keys
+    assert [call["source_key"] for call in matching.calls] == ["k1"]
+
+
+def test_already_seeded_source_is_skipped_by_ledger(tmp_path: Path) -> None:
+    service, matching, _execution = _boot(tmp_path)
+    task = service.create_task(_task_payload())
+    with service._session_factory() as session:  # noqa: SLF001
+        session.add(
+            CrossSeedSourceState(
+                source_key="k1",
+                target_site_key="mteam",
+                status="ADDED",
+                attempts=1,
+                last_attempt_at=datetime.now(UTC),
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(batch_id)
+    assert matching.calls == []
+    assert batch["skip_reasons"]["ALREADY_SEEDED"] == 1
+    assert batch["status"] == "COMPLETED"
+
+
+def test_name_search_budget_zero_disables_name_layer(tmp_path: Path) -> None:
+    service, _matching, _execution = _boot(tmp_path)
+    task = service.create_task(_task_payload(max_name_search_per_run=0))
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(batch_id)
+    assert batch["runs"][0]["allow_name_search"] is False
+
+
+def test_add_budget_marks_remaining_sources(tmp_path: Path) -> None:
+    service, _matching, _execution = _boot(
+        tmp_path, [_source("k1", "电影A", 100), _source("k2", "电影B", 200)]
+    )
+    task = service.create_task(_task_payload(max_adds_per_run=1))
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+
+    driver = CrossSeedDriver(service, interval_seconds=1.0)
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(batch_id)
+    assert len(batch["runs"]) == 1
+    assert batch["skip_reasons"]["ADD_BUDGET"] == 1
+
+
+def test_batch_items_record_not_new_sources_after_first_success(tmp_path: Path) -> None:
+    """首次全量、后续只跑新增：上一次成功批次之前入库的源不再派发。"""
+
+    service, _matching, _execution = _boot(
+        tmp_path, [_source("k1", "电影A", 100), _source("k2", "电影B", 200)]
+    )
+    task = service.create_task(_task_payload(only_new_since_last_run=True))
+    first = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    driver = CrossSeedDriver(service, interval_seconds=1.0, run_limit=4)
+    asyncio.run(driver.run_once())
+    asyncio.run(driver.run_once())
+    assert service.get_batch(first)["stats"]["runs"] == 2
+
+    # 第二轮：只有新增的 k3 该被派发（直接建批次，避开同分钟幂等合并）
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100), _source("k3", "电影C", 300)]))
+    second, _reused = service._create_batch(  # noqa: SLF001 - 测试需要独立的批次窗口
+        task=service.get_task(task["id"]),
+        trigger_label="第二轮",
+        trigger_kind="MANUAL",
+        idempotency_key="test-second-batch",
+        window_start=None,
+        window_end=None,
+    )
+    asyncio.run(driver.run_once())
+
+    batch = service.get_batch(second)
+    assert [run["source_key"] for run in batch["runs"]] == ["k3"]
+    assert batch["skip_reasons"]["NOT_NEW"] >= 1

@@ -1,9 +1,12 @@
 """任务中心 · 辅种任务接口。
 
-计划任务 CRUD、执行记录查询、统计卡片与候选预览同步返回；执行类接口
+计划任务 CRUD、批次与执行记录查询、统计卡片与候选预览；执行类接口
 （手动执行 / 计划任务立即执行 / 失败重试）与源种子扫描只入队并返回 202，
 真正的下载器 ADD 与扫描由后台 ``CrossSeedDriver`` 推进，前端通过轮询
-``GET /runs/{id}``、``GET /sources/scan/{id}`` 拿结果。
+``GET /batches/{id}``、``GET /runs/{id}``、``GET /sources/scan/{id}`` 拿结果。
+
+计划任务是作用域型的（下载器集合 + 过滤条件），``POST /tasks/scope-preview``
+让用户在保存前先确认「这套过滤器会命中多少种子」。
 """
 
 from __future__ import annotations
@@ -56,7 +59,26 @@ class CrossSeedSourceResponse(BaseModel):
     seeded_sites: list[str]
     status: str
     member_count: int = 1
+    member_downloaders: list[str] = Field(default_factory=list)
+    torrent_hashes: list[str] = Field(default_factory=list)
     fingerprint: dict[str, Any] = Field(default_factory=dict)
+    first_seen_at: datetime | None = None
+
+
+class CrossSeedFacetValue(BaseModel):
+    value: str
+    count: int
+
+
+class CrossSeedFacetResponse(BaseModel):
+    total: int
+    tags: list[CrossSeedFacetValue] = Field(default_factory=list)
+    categories: list[CrossSeedFacetValue] = Field(default_factory=list)
+    paths: list[CrossSeedFacetValue] = Field(default_factory=list)
+
+
+class CrossSeedScanRequest(BaseModel):
+    downloader_ids: list[str] = Field(default_factory=list)
 
 
 class CrossSeedScanJobResponse(BaseModel):
@@ -65,6 +87,7 @@ class CrossSeedScanJobResponse(BaseModel):
     scan_id: str
     status: str
     trigger_label: str
+    downloader_ids: list[str] = Field(default_factory=list)
     scanned: int = 0
     added: int = 0
     removed: int = 0
@@ -81,13 +104,14 @@ class CrossSeedScanJobResponse(BaseModel):
 class CrossSeedTaskResponse(BaseModel):
     id: str
     name: str
-    source_key: str
-    source_downloader_id: str
-    source_torrent_hash: str
-    source_torrent_name: str
-    source_save_path: str
-    source_group: dict[str, Any]
-    content_fingerprint: dict[str, Any]
+    source_downloader_ids: list[str]
+    source_filters: dict[str, Any]
+    filter_summary: list[str] = Field(default_factory=list)
+    max_sources_per_run: int
+    max_adds_per_run: int
+    max_name_search_per_run: int
+    skip_seeded_sites: bool
+    only_new_since_last_run: bool
     recall_strategy: str
     target_sites: list[str]
     schedule_mode: str
@@ -123,15 +147,17 @@ class CrossSeedTaskListResponse(BaseModel):
 
 class CrossSeedTaskCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
-    source_key: str | None = None
-    source_downloader_id: str = Field(min_length=1, max_length=36)
-    source_torrent_hash: str = Field(min_length=1, max_length=128)
-    source_torrent_name: str = Field(min_length=1, max_length=4096)
-    source_save_path: str = Field(min_length=1, max_length=4096)
-    source_group: dict[str, Any] = Field(default_factory=dict)
-    content_fingerprint: dict[str, Any] = Field(default_factory=dict)
-    recall_strategy: Literal["AUTO", "PIECES_FIRST", "NAME_ONLY"] = "AUTO"
+    # 作用域：扫哪些下载器 + 哪些种子
+    source_downloader_ids: list[str] = Field(min_length=1, max_length=32)
+    source_filters: dict[str, Any] = Field(default_factory=dict)
     target_sites: list[str] = Field(min_length=1)
+    recall_strategy: Literal["AUTO", "PIECES_FIRST", "NAME_ONLY"] = "AUTO"
+    # 预算：0 表示不限（仅 max_sources_per_run 允许 0）
+    max_sources_per_run: int = Field(default=2000, ge=0, le=20000)
+    max_adds_per_run: int = Field(default=50, ge=1, le=500)
+    max_name_search_per_run: int = Field(default=20, ge=0, le=500)
+    skip_seeded_sites: bool = True
+    only_new_since_last_run: bool = True
     schedule_mode: Literal["MANUAL", "CRON", "INTERVAL"] = "MANUAL"
     cron_expression: str | None = None
     interval_minutes: int | None = Field(default=None, ge=5, le=10080)
@@ -144,8 +170,15 @@ class CrossSeedTaskCreateRequest(BaseModel):
 
 class CrossSeedTaskUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    recall_strategy: Literal["AUTO", "PIECES_FIRST", "NAME_ONLY"] | None = None
+    source_downloader_ids: list[str] | None = Field(default=None, min_length=1, max_length=32)
+    source_filters: dict[str, Any] | None = None
     target_sites: list[str] | None = None
+    recall_strategy: Literal["AUTO", "PIECES_FIRST", "NAME_ONLY"] | None = None
+    max_sources_per_run: int | None = Field(default=None, ge=0, le=20000)
+    max_adds_per_run: int | None = Field(default=None, ge=1, le=500)
+    max_name_search_per_run: int | None = Field(default=None, ge=0, le=500)
+    skip_seeded_sites: bool | None = None
+    only_new_since_last_run: bool | None = None
     schedule_mode: Literal["MANUAL", "CRON", "INTERVAL"] | None = None
     cron_expression: str | None = None
     interval_minutes: int | None = Field(default=None, ge=5, le=10080)
@@ -157,9 +190,41 @@ class CrossSeedTaskUpdateRequest(BaseModel):
     status: Literal["ENABLED", "PAUSED"] | None = None
 
 
+class CrossSeedScopePreviewRequest(BaseModel):
+    source_downloader_ids: list[str] = Field(min_length=1, max_length=32)
+    source_filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class CrossSeedScopeSample(BaseModel):
+    source_key: str
+    name: str
+    site_key: str | None = None
+    downloader_name: str | None = None
+    save_path: str
+    size_bytes: int
+    member_count: int = 1
+
+
+class CrossSeedScopePreviewResponse(BaseModel):
+    downloader_ids: list[str]
+    considered: int
+    matched: int
+    sources: int
+    filtered: dict[str, int] = Field(default_factory=dict)
+    samples: list[CrossSeedScopeSample] = Field(default_factory=list)
+    scanned_at: datetime
+
+
 class CrossSeedRunAcceptedResponse(BaseModel):
     run_id: str
     accepted: bool
+
+
+class CrossSeedBatchAcceptedResponse(BaseModel):
+    batch_id: str
+    accepted: bool = True
+    status: str | None = None
+    detail: str | None = None
 
 
 class CrossSeedCandidateResponse(BaseModel):
@@ -182,6 +247,7 @@ class CrossSeedCandidateResponse(BaseModel):
 class CrossSeedRunResponse(BaseModel):
     id: str
     task_id: str | None
+    batch_id: str | None = None
     source: str
     trigger_label: str
     trigger_kind: str
@@ -199,6 +265,7 @@ class CrossSeedRunResponse(BaseModel):
     error_detail: str | None
     duration_ms: int
     torrent_hash: str | None
+    allow_name_search: bool = True
     started_at: datetime
     finished_at: datetime | None
 
@@ -213,6 +280,53 @@ class CrossSeedRunListResponse(BaseModel):
     page: int
     page_size: int
     counts: dict[str, int]
+
+
+class CrossSeedBatchItemResponse(BaseModel):
+    source_key: str
+    source_name: str
+    size_bytes: int
+    state: str
+    skip_reason: str
+    skip_detail: str | None = None
+    run_id: str | None = None
+    updated_at: datetime
+
+
+class CrossSeedBatchResponse(BaseModel):
+    id: str
+    task_id: str | None
+    trigger_label: str
+    trigger_kind: str
+    schedule_window_start: datetime | None
+    schedule_window_end: datetime | None
+    catch_up_windows: int
+    status: str
+    phase: str
+    dry_run: bool
+    downloader_ids: list[str] = Field(default_factory=list)
+    target_sites: list[str] = Field(default_factory=list)
+    stats: dict[str, Any] = Field(default_factory=dict)
+    skip_reasons: dict[str, int] = Field(default_factory=dict)
+    result: str | None
+    error_code: str | None
+    error_detail: str | None
+    started_at: datetime
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class CrossSeedBatchDetailResponse(CrossSeedBatchResponse):
+    items: list[CrossSeedBatchItemResponse] = Field(default_factory=list)
+    item_total: int = 0
+    runs: list[CrossSeedRunResponse] = Field(default_factory=list)
+
+
+class CrossSeedBatchListResponse(BaseModel):
+    items: list[CrossSeedBatchResponse]
+    total: int
+    page: int
+    page_size: int
 
 
 class CrossSeedSettingsResponse(BaseModel):
@@ -371,6 +485,17 @@ async def list_sources(
     return _service(request).list_sources(keyword=keyword)
 
 
+@router.get("/sources/facets", response_model=CrossSeedFacetResponse)
+async def get_source_facets(
+    request: Request,
+    _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
+    downloader_ids: Annotated[list[str] | None, Query()] = None,
+) -> dict[str, Any]:
+    """过滤条件的候选值：标签、分类、目录。只读下载器列表，不写库。"""
+
+    return await _service(request).facets(downloader_ids=list(downloader_ids or []))
+
+
 @router.post(
     "/sources/scan",
     status_code=status.HTTP_202_ACCEPTED,
@@ -379,8 +504,10 @@ async def list_sources(
 async def scan_sources(
     request: Request,
     _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+    payload: CrossSeedScanRequest | None = None,
 ) -> dict[str, Any]:
-    return _service(request).enqueue_scan()
+    scope = payload.downloader_ids if payload is not None else []
+    return _service(request).enqueue_scan(downloader_ids=scope)
 
 
 @router.get("/sources/scan/{scan_id}", response_model=CrossSeedScanJobResponse)
@@ -409,6 +536,20 @@ async def list_tasks(
         page=page,
         page_size=page_size,
     )
+
+
+@router.post("/tasks/scope-preview", response_model=CrossSeedScopePreviewResponse)
+async def preview_scope(
+    payload: CrossSeedScopePreviewRequest,
+    request: Request,
+    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+) -> dict[str, Any]:
+    """按作用域试算：命中多少、被哪条规则挡掉多少、样例是什么。
+
+    只读：不写扫描结果、不建批次、不碰下载器写入。
+    """
+
+    return await _service(request).scope_preview(payload.model_dump())
 
 
 @router.get("/tasks/{task_id}", response_model=CrossSeedTaskResponse)
@@ -480,7 +621,7 @@ async def delete_task(
 @router.post(
     "/tasks/{task_id}/run",
     status_code=status.HTTP_202_ACCEPTED,
-    response_model=CrossSeedExecuteResponse,
+    response_model=CrossSeedBatchAcceptedResponse,
 )
 async def run_task(
     task_id: str,
@@ -490,11 +631,36 @@ async def run_task(
     return await _service(request).run_task_now(task_id)
 
 
+@router.get("/batches", response_model=CrossSeedBatchListResponse)
+async def list_batches(
+    request: Request,
+    _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
+    task_id: str | None = Query(default=None, max_length=36),
+    result: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    return _service(request).list_batches(
+        task_id=task_id, result=result, page=page, page_size=page_size
+    )
+
+
+@router.get("/batches/{batch_id}", response_model=CrossSeedBatchDetailResponse)
+async def get_batch(
+    batch_id: str,
+    request: Request,
+    _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
+    item_limit: int = Query(default=200, ge=1, le=1000),
+) -> dict[str, Any]:
+    return _service(request).get_batch(batch_id, item_limit=item_limit)
+
+
 @router.get("/runs", response_model=CrossSeedRunListResponse)
 async def list_runs(
     request: Request,
     _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
     task_id: str | None = Query(default=None, max_length=36),
+    batch_id: str | None = Query(default=None, max_length=36),
     source: str | None = Query(default=None),
     result: str | None = Query(default=None),
     target_site: str | None = Query(default=None, max_length=64),
@@ -506,6 +672,7 @@ async def list_runs(
 ) -> dict[str, Any]:
     return _service(request).list_runs(
         task_id=task_id,
+        batch_id=batch_id,
         source=source,
         result=result,
         target_site=target_site,

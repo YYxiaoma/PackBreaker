@@ -228,6 +228,7 @@ class CrossSeedMatchingService:
         *,
         strategy: str = "AUTO",
         dry_run: bool = False,
+        allow_name_search: bool = True,
     ) -> dict[str, Any]:
         sites = sorted({normalize_site_key(item) for item in target_sites if str(item).strip()})
         if not sites:
@@ -238,6 +239,10 @@ class CrossSeedMatchingService:
 
         strategy_value = _recall_strategy(strategy)
         layers = recall_order(strategy_value)
+        if not allow_name_search:
+            # 批次级的名称召回预算用尽时不再为这个源发起站点关键词搜索，
+            # 已知映射与 pieces-hash 索引仍照常走 —— 它们不消耗站点搜索额度。
+            layers = tuple(item for item in layers if item is not CrossSeedStrategyUsed.NAME)
 
         candidates: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -267,7 +272,9 @@ class CrossSeedMatchingService:
         use_pieces = CrossSeedStrategyUsed.PIECES_HASH in layers
         budget = self._site_budget
         skipped_sites: list[str] = []
-        for binding in adapters[:budget]:
+        # 名称召回被批次预算关掉时不发关键词搜索，只保留索引与已知映射的命中。
+        name_search_enabled = CrossSeedStrategyUsed.NAME in layers
+        for binding in adapters[:budget] if name_search_enabled else []:
             site_key = normalize_site_key(binding.site_id)
             if self._skip_keyword_on_hit and site_key in covered:
                 skipped_sites.append(site_key)

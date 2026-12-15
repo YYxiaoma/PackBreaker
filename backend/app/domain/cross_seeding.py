@@ -92,6 +92,66 @@ class CrossSeedStrategyUsed(StrEnum):
     NAME = "NAME"
 
 
+class CrossSeedBatchStatus(StrEnum):
+    """一条作用域批次的生命周期。"""
+
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class CrossSeedBatchPhase(StrEnum):
+    """批次当前推进到哪一步，driver 每轮只推一步。
+
+    ``SCAN`` 枚举范围内源种子 → ``DISPATCH`` 按预算逐片建子运行 →
+    ``EXECUTE`` 等子运行收尾 → ``DONE`` 聚合结果。
+    """
+
+    SCAN = "SCAN"
+    DISPATCH = "DISPATCH"
+    EXECUTE = "EXECUTE"
+    DONE = "DONE"
+
+
+class CrossSeedBatchItemState(StrEnum):
+    PENDING = "PENDING"
+    DISPATCHED = "DISPATCHED"
+    DONE = "DONE"
+    SKIPPED = "SKIPPED"
+
+
+class CrossSeedBatchItemReason(StrEnum):
+    """一个源没有被派发时的原因，直接展示在批次详情里。"""
+
+    NONE = "NONE"
+    NO_FILTER_MATCH = "NO_FILTER_MATCH"
+    ALREADY_SEEDED = "ALREADY_SEEDED"
+    NOT_NEW = "NOT_NEW"
+    NAME_BUDGET = "NAME_BUDGET"
+    ADD_BUDGET = "ADD_BUDGET"
+    SOURCE_BUDGET = "SOURCE_BUDGET"
+    SOURCE_MISSING = "SOURCE_MISSING"
+
+
+class CrossSeedSourceStateStatus(StrEnum):
+    """某源在某站的辅种结果账本状态。"""
+
+    ADDED = "ADDED"
+    EXISTS = "EXISTS"
+    FAILED = "FAILED"
+
+
+# 首次批次必须全量：任务刚建时没有「新增」基线，若按增量跑会一个源都不处理。
+# 之后每批只处理上次成功批次之后新出现的源（用户要求的「首次全量、后续增量」）。
+DEFAULT_ONLY_NEW_SINCE_LAST_RUN = True
+DEFAULT_MAX_ADDS_PER_RUN = 50
+DEFAULT_MAX_NAME_SEARCH_PER_RUN = 20
+# 单批最多处理多少个源（0 = 不限）。不设上限的任务在大库下会一次派发几千条
+# 子运行，把 driver 的每轮预算全部吃掉；默认值取「一天一轮也能覆盖几千源」的量级。
+DEFAULT_MAX_SOURCES_PER_RUN = 2000
+
+
 _CRON_TOKEN = re.compile(r"^[0-9*,/?\-]+$")
 _CRON_LIMITS: tuple[tuple[int, int], ...] = (
     (0, 59),

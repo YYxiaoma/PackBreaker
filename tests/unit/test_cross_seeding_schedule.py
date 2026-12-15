@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.application.cross_seeding import CrossSeedService
 from backend.app.application.cross_seeding_driver import CrossSeedDriver
+from backend.app.application.cross_seeding_sources import ScanOutcome
 from backend.app.application.errors import ApplicationError
 from backend.app.domain.cross_seeding import (
     CrossSeedScheduleMode,
@@ -29,6 +30,7 @@ from backend.app.infrastructure.persistence.database import (
     create_sqlite_engine,
 )
 from backend.app.infrastructure.persistence.models import (
+    CrossSeedBatch,
     CrossSeedRun,
     CrossSeedScanJob,
     CrossSeedTask,
@@ -66,11 +68,29 @@ class _FakeScanner:
         self.error = error
         self.calls = 0
 
-    async def scan(self) -> list[dict[str, Any]]:
+    async def scan(self, **_kwargs: Any) -> list[dict[str, Any]]:
         self.calls += 1
         if self.error is not None:
             raise self.error
         return list(self.items)
+
+    async def scan_with_stats(
+        self,
+        *,
+        downloader_ids: Any = None,
+        source_filter: Any = None,
+        max_export: Any = None,
+    ) -> ScanOutcome:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return ScanOutcome(
+            items=list(self.items),
+            filtered={},
+            downloader_ids=("downloader-a",),
+            considered=len(self.items),
+            matched=len(self.items),
+        )
 
 
 class _FakeMatching:
@@ -85,6 +105,7 @@ class _FakeMatching:
         *,
         strategy: str,
         dry_run: bool,
+        allow_name_search: bool = True,
     ) -> dict[str, Any]:
         self.calls += 1
         return {**self.plan, "dry_run": dry_run, "source_key": source.get("source_key")}
@@ -123,7 +144,7 @@ def _plan() -> dict[str, Any]:
                 "evidence": {},
             }
         ],
-        "source_key": "k1",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "strategy": "AUTO",
         "dry_run": False,
@@ -133,11 +154,7 @@ def _plan() -> dict[str, Any]:
 def _task_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "name": "电影B辅种",
-        "source_key": "k1",
-        "source_downloader_id": "downloader-a",
-        "source_torrent_hash": "a" * 40,
-        "source_torrent_name": "Movie.B.2024.1080p",
-        "source_save_path": "/downloads/Movie.B.2024",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "recall_strategy": "AUTO",
         "schedule_mode": "MANUAL",
@@ -254,17 +271,19 @@ def test_due_task_enqueues_once_and_advances(tmp_path: Path) -> None:
     due = service.list_due_task_ids(limit=10)
     assert due == (task["id"],)
 
-    run_id = service.enqueue_scheduled_task(task["id"])
-    assert run_id is not None
+    batch_id = service.enqueue_scheduled_task(task["id"])
+    assert batch_id is not None
     # 同一分钟内再触发一次：排期已推到下一个窗口，不重复入队
     assert service.enqueue_scheduled_task(task["id"]) is None
 
     with factory() as session:
-        runs = session.scalars(select(CrossSeedRun)).all()
-        assert len(runs) == 1
-        assert runs[0].needs_plan is True
-        assert runs[0].source == "TASK"
-        assert runs[0].status == "RUNNING"
+        batches = session.scalars(select(CrossSeedBatch)).all()
+        assert len(batches) == 1
+        assert batches[0].status == "RUNNING"
+        assert batches[0].phase == "SCAN"
+        assert batches[0].task_id == task["id"]
+        # 逐源运行由 driver 扫描派发时创建，入队阶段一条都没有
+        assert session.scalars(select(CrossSeedRun)).all() == []
         row = session.get(CrossSeedTask, task["id"])
         assert row is not None
         assert row.last_run_at is not None
@@ -279,7 +298,12 @@ def test_driver_enqueues_due_task_and_executes_it(tmp_path: Path) -> None:
     service = _service(factory)
     matching = _FakeMatching(_plan())
     execution = _FakeExecution(factory)
-    _wire(service, matching=matching, execution=execution)
+    _wire(
+        service,
+        scanner=_FakeScanner([_source("k1", "电影A", 100)]),
+        matching=matching,
+        execution=execution,
+    )
     task = service.create_task(_task_payload(schedule_mode="INTERVAL", interval_minutes=15))
     _shift_next_run(factory, task["id"], delta_minutes=-1)
 
@@ -288,11 +312,16 @@ def test_driver_enqueues_due_task_and_executes_it(tmp_path: Path) -> None:
     assert driver.state.schedules_enqueued == 1
     assert matching.calls == 1
     assert len(execution.calls) == 1
+    # 再推一轮让批次收尾（派发完 → 等执行 → 聚合）
+    asyncio.run(driver.run_once())
 
     with factory() as session:
         runs = session.scalars(select(CrossSeedRun)).all()
         assert len(runs) == 1
         assert runs[0].result == "SUCCESS"
+        batch = session.scalars(select(CrossSeedBatch)).one()
+        assert batch.status == "COMPLETED"
+        assert batch.result == "SUCCESS"
         row = session.get(CrossSeedTask, task["id"])
         assert row is not None and row.next_run_at is not None
         assert row.last_result == "SUCCESS"
@@ -302,14 +331,19 @@ def test_driver_enqueues_due_task_and_executes_it(tmp_path: Path) -> None:
 def test_stuck_run_is_aborted_when_services_unavailable(tmp_path: Path) -> None:
     factory = _factory(tmp_path)
     service = _service(factory)
-    _wire(service, matching=_FakeMatching(_plan()), execution=_FakeExecution(factory))
+    _wire(
+        service,
+        scanner=_FakeScanner([_source("k1", "电影A", 100)]),
+        matching=_FakeMatching(_plan()),
+        execution=_FakeExecution(factory),
+    )
     task = service.create_task(_task_payload())
-    result = asyncio.run(service.run_task_now(task["id"]))
-    run_id = result["run_id"]
+    batch_id = asyncio.run(service.run_task_now(task["id"]))["batch_id"]
+    asyncio.run(service.advance_batch(batch_id))
+    run_id = service.get_batch(batch_id)["runs"][0]["id"]
 
-    # 站点/下载器服务在入队之后不可用：不能静默返回 None，
+    # 站点/下载器服务在派发之后不可用：不能静默返回 None，
     # 否则运行记录会永远停在 RUNNING，用户看不到任何失败。
-    _wire(service, execution=None)
     service._execution = None
     asyncio.run(service.execute_claimed_run(run_id))
 
@@ -384,7 +418,6 @@ def test_auto_execute_flag_follows_enabled_scheduled_tasks(tmp_path: Path) -> No
     live = service.create_task(
         _task_payload(
             name="会真写下载器",
-            source_torrent_hash="b" * 40,
             schedule_mode="CRON",
             cron_expression="0 4 * * *",
         )
@@ -419,9 +452,9 @@ def test_delete_task_preserves_history_and_checks_version(tmp_path: Path) -> Non
         "id": task["id"],
     }
     assert service.list_tasks()["total"] == 0
-    detail = service.get_run(result["run_id"])
+    detail = service.get_batch(result["batch_id"])
     assert detail["task_id"] is None  # 外键置空，执行记录保留
-    assert detail["status"] == "RUNNING"  # 已入队的执行不被删除操作掐断
+    assert detail["status"] == "RUNNING"  # 已入队的批次不被删除操作掐断
 
 
 def test_execute_cannot_flip_dry_run_of_a_preview(tmp_path: Path) -> None:
@@ -430,7 +463,7 @@ def test_execute_cannot_flip_dry_run_of_a_preview(tmp_path: Path) -> None:
     service._plans["dry-plan"] = {
         "plan_digest": "dry-plan",
         "candidates": [],
-        "source_key": "k1",
+        "source_downloader_ids": ["downloader-a"],
         "target_sites": ["mteam"],
         "strategy": "AUTO",
         "dry_run": True,

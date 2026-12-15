@@ -2,17 +2,27 @@
 
 只读下载器已完成任务；导出 .torrent 也只读，不改动源 inode。
 内容指纹只用于召回与分组，不能替代后续 Piece 验证。
+
+扫描是**范围化**的：调用方给下载器集合与过滤器，先用下载器列表字段（标签、
+分类、目录、体积、站点）把不相关的种子筛掉，只对命中的种子导出 ``.torrent``。
+这是全库辅种能跑起来的前提 —— 七千个做种的下载器里可能只有几百个符合条件，
+把导出预算花在全部种子上既慢又没必要。
+
+过滤器作用在**成员**上：同一份内容可能同时存在于多台下载器，其中只有一台
+打了目标标签。若先按内容分组、再拿代表去匹配，就会因为代表恰好是另一台而
+误判，所以匹配在分组之前。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections import defaultdict
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from hashlib import sha1, sha256
 from typing import Any, Protocol
 
+from backend.app.domain.cross_seed_filter import SourceFilter
 from backend.app.domain.cross_seeding import (
     ContentFingerprint,
     CrossSeedStrategyUsed,
@@ -62,6 +72,25 @@ class DownloaderSourceService(Protocol):
     async def list_all_torrents(self, downloader_id: str) -> tuple[DownloaderTorrent, ...]: ...
 
     def write_binding(self, downloader_id: str) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ScanOutcome:
+    """一次扫描的结果与过滤统计。
+
+    ``filtered`` 的键是 ``FilterReason`` 的值（外加 ``not_seeding`` /
+    ``downloader_unavailable``），批次详情与试算接口直接展示这份统计。
+    """
+
+    items: list[dict[str, Any]] = field(default_factory=list)
+    filtered: dict[str, int] = field(default_factory=dict)
+    downloader_ids: tuple[str, ...] = ()
+    considered: int = 0
+    matched: int = 0
+
+    @property
+    def total(self) -> int:
+        return len(self.items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +156,15 @@ def _site_key(torrent: DownloaderTorrent) -> str | None:
     return normalize_site_key(identity.site_key) if identity else None
 
 
+def _is_seeding(torrent: DownloaderTorrent, downloader_kind: str) -> bool:
+    if torrent.progress < _COMPLETION_THRESHOLD:
+        return False
+    status = torrent.status.strip().lower()
+    if downloader_kind == "TRANSMISSION" and status in _TRANSMISSION_SEEDING_CODES:
+        return True
+    return status in _SEEDING_STATUSES
+
+
 class CrossSeedSourceScanner:
     def __init__(
         self,
@@ -137,28 +175,67 @@ class CrossSeedSourceScanner:
         self._downloaders = downloader_service
         self._max_export = max(0, min(max_export, 2000))
 
-    async def scan(self) -> list[dict[str, Any]]:
+    async def scan_with_stats(
+        self,
+        *,
+        downloader_ids: tuple[str, ...] | list[str] | None = None,
+        source_filter: SourceFilter | None = None,
+        max_export: int | None = None,
+    ) -> ScanOutcome:
+        wanted = {str(item).strip() for item in (downloader_ids or ()) if str(item).strip()}
+        source_filter = source_filter or SourceFilter()
+        budget_cap = self._max_export if max_export is None else max(0, min(max_export, 2000))
+        filtered: Counter[str] = Counter()
         collected: list[_Collected] = []
+        scanned_ids: list[str] = []
+        considered = 0
+        matched = 0
+
         for view in self._downloaders.list_downloaders():
             if not view.enabled:
                 continue
-            # 每个下载器独立预算：本地读盘不算网络导出，否则一个几千种的
-            # 下载器会把预算吃光，后面的下载器整批退化成名称召回。
+            if wanted and view.id not in wanted:
+                continue
             binding = self._downloaders.write_binding(view.id)
             adapter = binding.adapter
+            # 显式 max_export=0（试算）表示完全不导出，本地目录回读也跳过。
             local_export = bool(getattr(adapter, "export_reads_local_torrent", False))
-            export_budget = _MAX_LOCAL_EXPORT if local_export else self._max_export
-            torrents = await self._downloaders.list_all_torrents(view.id)
-            for torrent in torrents:
-                if torrent.progress < _COMPLETION_THRESHOLD:
-                    continue
-                status = torrent.status.strip().lower()
-                transmission_seed = (
-                    str(getattr(view, "type", "")).upper() == "TRANSMISSION"
-                    and status in _TRANSMISSION_SEEDING_CODES
+            # 每个下载器独立预算：本地读盘不算网络导出，否则一个几千种的
+            # 下载器会把预算吃光，后面的下载器整批退化成名称召回。
+            export_budget = (
+                0 if budget_cap == 0 else (_MAX_LOCAL_EXPORT if local_export else budget_cap)
+            )
+            try:
+                torrents = await self._downloaders.list_all_torrents(view.id)
+            except Exception as exc:  # noqa: BLE001 - 单台下载器不可用不拖垮整轮
+                filtered["downloader_unavailable"] += 1
+                logger.warning(
+                    "跨站辅种扫描下载器失败 downloader=%s error=%s",
+                    view.name,
+                    type(exc).__name__,
                 )
-                if status not in _SEEDING_STATUSES and not transmission_seed:
+                continue
+            scanned_ids.append(view.id)
+            kind = str(getattr(view, "type", "")).upper()
+            for torrent in torrents:
+                considered += 1
+                if not _is_seeding(torrent, kind):
+                    filtered["not_seeding"] += 1
                     continue
+                site_key = _site_key(torrent)
+                verdict = source_filter.match(
+                    tags=tuple(torrent.tags or ()),
+                    category=torrent.category,
+                    save_path=torrent.save_path,
+                    name=torrent.name,
+                    size_bytes=torrent.size_bytes,
+                    site_key=site_key,
+                    torrent_hash=torrent.torrent_hash,
+                )
+                if not verdict.ok:
+                    filtered[verdict.reason.value] += 1
+                    continue
+                matched += 1
                 payload: bytes | None = None
                 if export_budget > 0:
                     exporter = getattr(adapter, "export_torrent", None)
@@ -193,7 +270,7 @@ class CrossSeedSourceScanner:
                         downloader_id=view.id,
                         downloader_name=view.name,
                         torrent=torrent,
-                        site_key=_site_key(torrent),
+                        site_key=site_key,
                         fingerprint=_fingerprint(torrent, payload),
                     )
                 )
@@ -212,6 +289,8 @@ class CrossSeedSourceScanner:
             if representative.fingerprint.pieces_hash or representative.fingerprint.v2_merkle_root:
                 strategies.insert(0, CrossSeedStrategyUsed.PIECES_HASH.value)
             sites = sorted({item.site_key for item in members if item.site_key})
+            downloaders = sorted({item.downloader_id for item in members})
+            hashes = sorted({normalize_hash(item.torrent.torrent_hash) for item in members})
             result.append(
                 {
                     "source_key": key,
@@ -226,6 +305,8 @@ class CrossSeedSourceScanner:
                     "seeded_sites": sites,
                     "status": "SCANNED",
                     "member_count": len(members),
+                    "member_downloaders": downloaders,
+                    "torrent_hashes": hashes,
                     "fingerprint": {
                         "pieces_hash": representative.fingerprint.pieces_hash,
                         "v2_merkle_root": representative.fingerprint.v2_merkle_root,
@@ -237,7 +318,29 @@ class CrossSeedSourceScanner:
                 }
             )
         result.sort(key=lambda item: (-item["size_bytes"], item["name"]))
-        return result
+        return ScanOutcome(
+            items=result,
+            filtered=dict(filtered),
+            downloader_ids=tuple(scanned_ids),
+            considered=considered,
+            matched=matched,
+        )
+
+    async def scan(
+        self,
+        *,
+        downloader_ids: tuple[str, ...] | list[str] | None = None,
+        source_filter: SourceFilter | None = None,
+        max_export: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """兼容包装：只关心源列表的调用方（测试、同步预览）用这个。"""
+
+        outcome = await self.scan_with_stats(
+            downloader_ids=downloader_ids,
+            source_filter=source_filter,
+            max_export=max_export,
+        )
+        return outcome.items
 
 
 async def scan_cross_seed_sources(
