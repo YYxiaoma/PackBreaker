@@ -13,6 +13,13 @@ export type CrossSeedPreview = components['schemas']['CrossSeedPreviewResponse']
 export type CrossSeedExecute = components['schemas']['CrossSeedExecuteResponse'];
 export type CrossSeedSettings = components['schemas']['CrossSeedSettingsResponse'];
 export type CrossSeedScanJob = components['schemas']['CrossSeedScanJobResponse'];
+export type CrossSeedBatch = components['schemas']['CrossSeedBatchResponse'];
+export type CrossSeedBatchDetail = components['schemas']['CrossSeedBatchDetailResponse'];
+export type CrossSeedBatchList = components['schemas']['CrossSeedBatchListResponse'];
+export type CrossSeedBatchAccepted = components['schemas']['CrossSeedBatchAcceptedResponse'];
+export type CrossSeedFacets = components['schemas']['CrossSeedFacetResponse'];
+export type CrossSeedScopePreview = components['schemas']['CrossSeedScopePreviewResponse'];
+export type CrossSeedBatchItem = components['schemas']['CrossSeedBatchItemResponse'];
 
 const BASE = '/cross-seeding';
 
@@ -28,8 +35,32 @@ export async function listCrossSeedSources(keyword = ''): Promise<CrossSeedSourc
   return response.data;
 }
 
-export async function scanCrossSeedSources(): Promise<CrossSeedScanJob> {
-  const response = await apiClient.post<CrossSeedScanJob>(`${BASE}/sources/scan`);
+export async function scanCrossSeedSources(
+  downloaderIds: string[] = [],
+): Promise<CrossSeedScanJob> {
+  const response = await apiClient.post<CrossSeedScanJob>(`${BASE}/sources/scan`, {
+    downloader_ids: downloaderIds,
+  });
+  return response.data;
+}
+
+/** 过滤条件候选值：标签、分类、目录，直接读下载器当前列表。 */
+export async function getCrossSeedFacets(downloaderIds: string[] = []): Promise<CrossSeedFacets> {
+  const response = await apiClient.get<CrossSeedFacets>(`${BASE}/sources/facets`, {
+    params: { downloader_ids: downloaderIds.length ? downloaderIds : undefined },
+  });
+  return response.data;
+}
+
+/** 按作用域试算：命中多少、被哪条规则挡掉多少、样例是什么。只读。 */
+export async function previewCrossSeedScope(payload: {
+  source_downloader_ids: string[];
+  source_filters: CrossSeedFilterPayload;
+}): Promise<CrossSeedScopePreview> {
+  const response = await apiClient.post<CrossSeedScopePreview>(
+    `${BASE}/tasks/scope-preview`,
+    payload,
+  );
   return response.data;
 }
 
@@ -75,17 +106,27 @@ export async function listCrossSeedTasks(
   return response.data;
 }
 
+export interface CrossSeedFilterPayload {
+  tags?: { mode: 'ANY' | 'ALL' | 'NONE'; values: string[] };
+  categories?: { mode: 'INCLUDE' | 'EXCLUDE'; values: string[] };
+  sites?: { mode: 'INCLUDE' | 'EXCLUDE'; values: string[] };
+  paths?: { include: string[]; exclude: string[] };
+  names?: { include: string[]; exclude: string[] };
+  sizes?: { min_bytes: number | null; max_bytes: number | null };
+  hashes?: string[];
+}
+
 export interface CrossSeedTaskInput {
   name: string;
-  source_key?: string | null;
-  source_downloader_id: string;
-  source_torrent_hash: string;
-  source_torrent_name: string;
-  source_save_path: string;
-  source_group?: Record<string, unknown>;
-  content_fingerprint?: Record<string, unknown>;
+  source_downloader_ids: string[];
+  source_filters: CrossSeedFilterPayload;
   target_sites: string[];
   recall_strategy: 'AUTO' | 'PIECES_FIRST' | 'NAME_ONLY';
+  max_sources_per_run: number;
+  max_adds_per_run: number;
+  max_name_search_per_run: number;
+  skip_seeded_sites: boolean;
+  only_new_since_last_run: boolean;
   schedule_mode: 'MANUAL' | 'CRON' | 'INTERVAL';
   cron_expression?: string | null;
   interval_minutes?: number | null;
@@ -123,9 +164,50 @@ export async function deleteCrossSeedTask(
   return response.data;
 }
 
-export async function runCrossSeedTaskNow(taskId: string): Promise<CrossSeedExecute> {
-  const response = await apiClient.post<CrossSeedExecute>(`${BASE}/tasks/${taskId}/run`);
+export async function runCrossSeedTaskNow(taskId: string): Promise<CrossSeedBatchAccepted> {
+  const response = await apiClient.post<CrossSeedBatchAccepted>(`${BASE}/tasks/${taskId}/run`);
   return response.data;
+}
+
+export async function listCrossSeedBatches(
+  params: { taskId?: string; result?: string; page?: number; pageSize?: number } = {},
+): Promise<CrossSeedBatchList> {
+  const response = await apiClient.get<CrossSeedBatchList>(`${BASE}/batches`, {
+    params: {
+      task_id: params.taskId || undefined,
+      result: params.result || undefined,
+      page: params.page ?? 1,
+      page_size: params.pageSize ?? 20,
+    },
+  });
+  return response.data;
+}
+
+export async function getCrossSeedBatch(
+  batchId: string,
+  itemLimit = 200,
+): Promise<CrossSeedBatchDetail> {
+  const response = await apiClient.get<CrossSeedBatchDetail>(`${BASE}/batches/${batchId}`, {
+    params: { item_limit: itemLimit },
+  });
+  return response.data;
+}
+
+const TERMINAL_BATCH_STATUSES = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
+
+/** 批次跨多个 tick 推进；轮询到终态再返回，超时返回 null（不是失败）。 */
+export async function waitForCrossSeedBatch(
+  batchId: string,
+  options: { intervalMs?: number; timeoutMs?: number } = {},
+): Promise<CrossSeedBatchDetail | null> {
+  const intervalMs = options.intervalMs ?? 2000;
+  const deadline = Date.now() + (options.timeoutMs ?? 5 * 60_000);
+  for (;;) {
+    const detail = await getCrossSeedBatch(batchId);
+    if (TERMINAL_BATCH_STATUSES.has(detail.status)) return detail;
+    if (Date.now() + intervalMs > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
 }
 
 export async function previewCrossSeed(payload: {
@@ -150,6 +232,7 @@ export async function executeCrossSeed(payload: {
 export async function listCrossSeedRuns(
   params: {
     taskId?: string;
+    batchId?: string;
     source?: string;
     result?: string;
     targetSite?: string;
@@ -163,6 +246,7 @@ export async function listCrossSeedRuns(
   const response = await apiClient.get<CrossSeedRunList>(`${BASE}/runs`, {
     params: {
       task_id: params.taskId || undefined,
+      batch_id: params.batchId || undefined,
       source: params.source || undefined,
       result: params.result || undefined,
       target_site: params.targetSite || undefined,

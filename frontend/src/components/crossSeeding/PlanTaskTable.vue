@@ -7,7 +7,7 @@ import {
   deleteCrossSeedTask,
   runCrossSeedTaskNow,
   updateCrossSeedTask,
-  waitForCrossSeedRun,
+  waitForCrossSeedBatch,
   type CrossSeedTask,
 } from '../../api/crossSeeding';
 import SiteChips from './SiteChips.vue';
@@ -16,6 +16,7 @@ const props = defineProps<{
   tasks: CrossSeedTask[];
   loading: boolean;
   sites: Array<{ key: string; label: string }>;
+  downloaders: Array<{ id: string; name: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -27,15 +28,12 @@ const emit = defineEmits<{
 const statusFilter = ref('');
 const siteFilter = ref('');
 const nameFilter = ref('');
-const sourceFilter = ref('');
+const downloaderFilter = ref('');
 const keyword = ref('');
 const running = ref<string | null>(null);
 
 const nameOptions = computed(() =>
   Array.from(new Set(props.tasks.map((item) => item.name).filter(Boolean))).sort(),
-);
-const sourceOptions = computed(() =>
-  Array.from(new Set(props.tasks.map((item) => item.source_torrent_name).filter(Boolean))).sort(),
 );
 
 const strategyLabels: Record<string, string> = {
@@ -56,17 +54,34 @@ const resultLabels: Record<string, string> = {
   PENDING_RECONCILE: '待对账',
 };
 
+const downloaderNames = computed(() => {
+  const map = new Map<string, string>();
+  for (const item of props.downloaders) map.set(item.id, item.name);
+  return map;
+});
+
+function downloaderLabel(task: CrossSeedTask): string {
+  const names = (task.source_downloader_ids ?? []).map(
+    (id) => downloaderNames.value.get(id) ?? id.slice(0, 8),
+  );
+  if (!names.length) return '未选择';
+  if (names.length <= 2) return names.join('、');
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 个`;
+}
+
 const rows = computed(() =>
   props.tasks.filter((task) => {
     if (statusFilter.value && task.status !== statusFilter.value) return false;
     if (siteFilter.value && !task.target_sites.includes(siteFilter.value)) return false;
     if (nameFilter.value && task.name !== nameFilter.value) return false;
-    if (sourceFilter.value && task.source_torrent_name !== sourceFilter.value) return false;
+    if (downloaderFilter.value && !task.source_downloader_ids.includes(downloaderFilter.value)) {
+      return false;
+    }
     const needle = keyword.value.trim().toLowerCase();
     if (!needle) return true;
     return (
       task.name.toLowerCase().includes(needle) ||
-      task.source_torrent_name.toLowerCase().includes(needle)
+      (task.filter_summary ?? []).join(' ').toLowerCase().includes(needle)
     );
   }),
 );
@@ -97,7 +112,7 @@ function catchUpDetail(task: CrossSeedTask): string {
   const dropped = Number(summary.dropped ?? 0);
   const at = typeof summary.at === 'string' ? formatTime(summary.at) : '—';
   const droppedText = dropped > 0 ? `，${dropped} 个超出回看已跳过` : '';
-  return `最近补跑于 ${at}：入队 ${enqueued} 次${droppedText}`;
+  return `最近补跑于 ${at}：入队 ${enqueued} 批${droppedText}`;
 }
 
 async function toggleStatus(task: CrossSeedTask): Promise<void> {
@@ -114,7 +129,7 @@ async function toggleStatus(task: CrossSeedTask): Promise<void> {
 async function remove(task: CrossSeedTask): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `删除计划任务「${task.name}」？执行记录会保留，已入队的执行不会被取消。`,
+      `删除计划任务「${task.name}」？批次与执行记录会保留，已入队的批次不会被取消。`,
       '删除计划任务',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     );
@@ -133,7 +148,7 @@ async function remove(task: CrossSeedTask): Promise<void> {
 async function runNow(task: CrossSeedTask): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `将立即对「${task.name}」执行三层召回与内容验证，只在验证通过时加入下载器。`,
+      `将扫描「${downloaderLabel(task)}」中符合条件的种子，逐源做三层召回与内容验证，只在验证通过时加入下载器。`,
       '立即执行',
       { confirmButtonText: '执行', cancelButtonText: '取消' },
     );
@@ -145,10 +160,13 @@ async function runNow(task: CrossSeedTask): Promise<void> {
     const result = await runCrossSeedTaskNow(task.id);
     emit('changed');
     emit('records', task.id);
-    ElMessage.info(result.detail || '已入队，正在后台执行…');
-    const detail = await waitForCrossSeedRun(result.run_id);
+    ElMessage.info(result.detail || '已入队，正在后台扫描…');
+    const detail = await waitForCrossSeedBatch(result.batch_id);
     if (detail) {
-      const summary = detail.error_detail || detail.result || '执行结束';
+      const stats = detail.stats ?? {};
+      const summary =
+        detail.error_detail ||
+        `扫描 ${stats.sources ?? 0} 组 · 派发 ${stats.runs ?? 0} 个源 · 新增 ${stats.added ?? 0}`;
       if (detail.result === 'SUCCESS' || detail.result === 'EXISTS') {
         ElMessage.success(summary);
       } else {
@@ -156,7 +174,7 @@ async function runNow(task: CrossSeedTask): Promise<void> {
       }
       emit('changed');
     } else {
-      ElMessage.info('仍在后台执行，可在执行记录里查看进度');
+      ElMessage.info('仍在后台执行，可在批次记录里查看进度');
     }
   } catch (error) {
     ElMessage.error(toApiProblem(error).message);
@@ -170,6 +188,7 @@ async function runNow(task: CrossSeedTask): Promise<void> {
   <section class="card">
     <div class="card-title">
       <h2>计划任务</h2>
+      <span class="hint">按下载器作用域执行：每轮自动纳入新增种子</span>
     </div>
 
     <div class="filter-bar">
@@ -184,14 +203,14 @@ async function runNow(task: CrossSeedTask): Promise<void> {
         <el-option v-for="item in nameOptions" :key="item" :label="item" :value="item" />
       </el-select>
       <el-select
-        v-model="sourceFilter"
-        placeholder="源种子"
+        v-model="downloaderFilter"
+        placeholder="下载器"
         clearable
         filterable
         size="small"
         class="narrow"
       >
-        <el-option v-for="item in sourceOptions" :key="item" :label="item" :value="item" />
+        <el-option v-for="item in downloaders" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
       <el-select v-model="siteFilter" placeholder="目标站点" clearable size="small" class="narrow">
         <el-option v-for="item in sites" :key="item.key" :label="item.label" :value="item.key" />
@@ -218,12 +237,22 @@ async function runNow(task: CrossSeedTask): Promise<void> {
       empty-text="还没有计划任务，点击上方「新建辅种任务」"
     >
       <el-table-column prop="name" label="任务名" min-width="140" show-overflow-tooltip />
-      <el-table-column
-        prop="source_torrent_name"
-        label="源种子"
-        min-width="140"
-        show-overflow-tooltip
-      />
+      <el-table-column label="扫描下载器" width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ downloaderLabel(row) }}</template>
+      </el-table-column>
+      <el-table-column label="过滤条件" min-width="180">
+        <template #default="{ row }">
+          <el-tooltip
+            :content="(row.filter_summary || []).join('；')"
+            placement="top"
+            :disabled="(row.filter_summary || []).length <= 1"
+          >
+            <span class="filter-summary">
+              {{ (row.filter_summary || []).join('；') || '全部做种' }}
+            </span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="目标站点" width="150">
         <template #default="{ row }">
           <SiteChips :sites="row.target_sites || []" :max="2" />
@@ -274,7 +303,7 @@ async function runNow(task: CrossSeedTask): Promise<void> {
               >执行</el-button
             >
             <el-button link size="small" @click="emit('edit', row)">编辑</el-button>
-            <el-button link size="small" @click="emit('records', row.id)">查看记录</el-button>
+            <el-button link size="small" @click="emit('records', row.id)">批次记录</el-button>
             <el-button link size="small" @click="toggleStatus(row)">
               {{ row.status === 'ENABLED' ? '暂停' : '启用' }}
             </el-button>
@@ -315,6 +344,13 @@ async function runNow(task: CrossSeedTask): Promise<void> {
 .hint {
   font-size: 11px;
   color: var(--muted);
+}
+.filter-summary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 }
 .filter-bar {
   display: flex;

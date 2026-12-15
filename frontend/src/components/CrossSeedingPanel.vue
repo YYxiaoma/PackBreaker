@@ -17,16 +17,18 @@ import {
   type CrossSeedTask,
 } from '../api/crossSeeding';
 import { listSites, type Site } from '../api/sites';
+import { listDownloaders, type Downloader } from '../api/downloaders';
 import PlanTaskTable from './crossSeeding/PlanTaskTable.vue';
 import SourceSeedTable from './crossSeeding/SourceSeedTable.vue';
 import CreatePlanTaskModal from './crossSeeding/CreatePlanTaskModal.vue';
 import CandidatePreviewDrawer from './crossSeeding/CandidatePreviewDrawer.vue';
-import ExecutionRecordModal from './crossSeeding/ExecutionRecordModal.vue';
+import BatchRecordsDrawer from './crossSeeding/BatchRecordsDrawer.vue';
 
 const summary = ref<CrossSeedSummary | null>(null);
 const sources = ref<CrossSeedSource[]>([]);
 const tasks = ref<CrossSeedTask[]>([]);
 const sites = ref<Site[]>([]);
+const downloaders = ref<Downloader[]>([]);
 const settings = ref<CrossSeedSettings | null>(null);
 
 const loading = ref(false);
@@ -53,9 +55,11 @@ const panelSites = computed(() =>
     })),
 );
 
-const downloaderCount = computed(
-  () => new Set(sources.value.map((item) => item.downloader_id).filter(Boolean)).size,
+const downloaderOptions = computed(() =>
+  downloaders.value.map((item) => ({ id: item.id, name: item.name, type: item.type })),
 );
+
+const downloaderCount = computed(() => downloaderOptions.value.length);
 
 function formatNumber(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)
@@ -87,6 +91,14 @@ async function loadAll(): Promise<void> {
 async function loadSites(): Promise<void> {
   try {
     sites.value = await listSites();
+  } catch (error) {
+    ElMessage.error(toApiProblem(error).message);
+  }
+}
+
+async function loadDownloaders(): Promise<void> {
+  try {
+    downloaders.value = await listDownloaders();
   } catch (error) {
     ElMessage.error(toApiProblem(error).message);
   }
@@ -178,7 +190,7 @@ async function afterMutation(): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAll(), loadSites()]);
+  await Promise.all([loadAll(), loadSites(), loadDownloaders()]);
 });
 </script>
 
@@ -281,6 +293,7 @@ onMounted(async () => {
         :tasks="tasks"
         :loading="loading"
         :sites="panelSites"
+        :downloaders="downloaderOptions"
         @records="openRecords"
         @changed="afterMutation"
         @edit="openEdit"
@@ -289,7 +302,7 @@ onMounted(async () => {
 
     <CreatePlanTaskModal
       v-model:visible="createVisible"
-      :sources="sources"
+      :downloaders="downloaderOptions"
       :sites="panelSites"
       :task="editingTask"
       @created="afterMutation"
@@ -301,11 +314,7 @@ onMounted(async () => {
       @executed="afterMutation"
       @open-records="openRecords"
     />
-    <ExecutionRecordModal
-      v-model:visible="recordsVisible"
-      :task-id="recordsTaskId"
-      @changed="afterMutation"
-    />
+    <BatchRecordsDrawer v-model:visible="recordsVisible" :task-id="recordsTaskId" />
   </section>
 </template>
 
