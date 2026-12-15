@@ -801,3 +801,49 @@ def test_task_scope_rejects_unknown_downloader_and_disabled_site(tmp_path: Path)
         _task_payload(source_downloader_ids=["dl-ok"], target_sites=["mteam"])
     )
     assert created["source_downloader_ids"] == ["dl-ok"]
+
+
+def test_enqueue_scan_only_reuses_jobs_that_cover_requested_scope(tmp_path: Path) -> None:
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([]))
+
+    first = service.enqueue_scan(downloader_ids=["dl-a"])
+    again = service.enqueue_scan(downloader_ids=["dl-a"])
+    assert again["scan_id"] == first["scan_id"]
+
+    other = service.enqueue_scan(downloader_ids=["dl-b"])
+    assert other["scan_id"] != first["scan_id"]
+
+    full = service.enqueue_scan(downloader_ids=[])
+    assert full["scan_id"] not in {first["scan_id"], other["scan_id"]}
+
+    # 全量扫描覆盖任意下载器子集，复用全量任务而不是再排一条
+    covered = service.enqueue_scan(downloader_ids=["dl-c"])
+    assert covered["scan_id"] == full["scan_id"]
+
+
+def test_list_batches_paginates_in_sql(tmp_path: Path) -> None:
+    factory = _factory(tmp_path)
+    service = _service(factory)
+    _wire(service, scanner=_FakeScanner([_source("k1", "电影A", 100)]))
+    task = service.create_task(_task_payload())
+    for index in range(3):
+        service._create_batch(  # noqa: SLF001
+            task=task,
+            trigger_label=f"批次{index}",
+            trigger_kind="MANUAL",
+            idempotency_key=f"paging-{index}",
+            window_start=None,
+            window_end=None,
+        )
+
+    second = service.list_batches(page=2, page_size=2)
+    assert second["total"] == 3
+    assert second["page"] == 2
+    assert len(second["items"]) == 1
+
+    clamped = service.list_batches(page=0, page_size=99999)
+    assert clamped["page"] == 1
+    assert clamped["page_size"] == 200
+    assert clamped["total"] == 3

@@ -170,6 +170,19 @@ function buildFilters(): CrossSeedFilterPayload {
   };
 }
 
+/** 试算只依赖下载器与过滤器，不要求任务名、目标站点或调度配置。 */
+function validateScope(): string | null {
+  if (!form.downloaderIds.length) return '至少选择一个要扫描的下载器';
+  if (form.maxAdds < 1 || form.maxAdds > 500) return '单轮最多添加必须位于 1 到 500 之间';
+  if (form.maxNameSearch < 0 || form.maxNameSearch > 500) {
+    return '名称召回预算必须位于 0 到 500 之间';
+  }
+  if (form.minSizeGb && form.maxSizeGb && form.minSizeGb > form.maxSizeGb) {
+    return '体积下限不能大于上限';
+  }
+  return null;
+}
+
 function validate(): string | null {
   if (!form.name.trim()) return '请填写任务名';
   if (!form.downloaderIds.length) return '至少选择一个要扫描的下载器';
@@ -192,7 +205,7 @@ function validate(): string | null {
 }
 
 async function runScopePreview(): Promise<void> {
-  const problem = validate();
+  const problem = validateScope();
   if (problem) {
     ElMessage.warning(problem);
     return;

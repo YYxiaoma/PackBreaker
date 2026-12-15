@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { toApiProblem } from '../../api/client';
 import {
@@ -53,6 +53,58 @@ const skipReasonLabels: Record<string, string> = {
   downloader_unavailable: '下载器不可用',
 };
 
+let listTimer: ReturnType<typeof setInterval> | null = null;
+let detailTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopListPolling(): void {
+  if (listTimer !== null) {
+    clearInterval(listTimer);
+    listTimer = null;
+  }
+}
+
+function stopDetailPolling(): void {
+  if (detailTimer !== null) {
+    clearInterval(detailTimer);
+    detailTimer = null;
+  }
+}
+
+/** 列表里有 RUNNING 批次时自动刷新；全部到终态就停。 */
+function ensureListPolling(): void {
+  stopListPolling();
+  if (!props.visible) return;
+  if (!batches.value.some((item) => item.status === 'RUNNING')) return;
+  listTimer = setInterval(() => {
+    void load(true);
+  }, 4000);
+}
+
+/** 详情抽屉停在进行中的批次时轮询，到终态或关掉抽屉即停。 */
+function ensureDetailPolling(): void {
+  stopDetailPolling();
+  if (!detailVisible.value || detail.value?.status !== 'RUNNING') return;
+  detailTimer = setInterval(() => {
+    void (async () => {
+      const current = detail.value;
+      if (!current) {
+        stopDetailPolling();
+        return;
+      }
+      try {
+        const next = await getCrossSeedBatch(current.id);
+        detail.value = next;
+        if (next.status !== 'RUNNING') {
+          stopDetailPolling();
+          void load(true);
+        }
+      } catch {
+        stopDetailPolling();
+      }
+    })();
+  }, 3000);
+}
+
 function formatTime(value: string | null): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -72,9 +124,8 @@ function skipSummary(batch: CrossSeedBatch): string {
     .join(' · ');
 }
 
-async function load(): Promise<void> {
-  loading.value = true;
-  errorText.value = '';
+async function load(silent = false): Promise<void> {
+  if (!silent) loading.value = true;
   try {
     const data = await listCrossSeedBatches({
       taskId: props.taskId ?? undefined,
@@ -84,19 +135,23 @@ async function load(): Promise<void> {
     });
     batches.value = data.items;
     total.value = data.total;
+    if (!silent) errorText.value = '';
   } catch (error) {
-    errorText.value = toApiProblem(error).message;
+    if (!silent) errorText.value = toApiProblem(error).message;
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
+    ensureListPolling();
   }
 }
 
 async function openDetail(batch: CrossSeedBatch): Promise<void> {
+  stopDetailPolling();
   detailVisible.value = true;
   detailLoading.value = true;
   detail.value = null;
   try {
     detail.value = await getCrossSeedBatch(batch.id);
+    ensureDetailPolling();
   } catch (error) {
     ElMessage.error(toApiProblem(error).message);
   } finally {
@@ -116,7 +171,8 @@ async function retryRun(run: CrossSeedRun): Promise<void> {
   try {
     const result = await retryCrossSeedRun(run.id);
     ElMessage.info(result.detail || '已入队，正在后台重试…');
-    detail.value = await getCrossSeedBatch(detail.value?.id ?? '');
+    if (detail.value) detail.value = await getCrossSeedBatch(detail.value.id);
+    else void load(true);
   } catch (error) {
     ElMessage.error(toApiProblem(error).message);
   } finally {
@@ -142,10 +198,24 @@ function changePage(next: number): void {
   void load();
 }
 
+function closeDetail(): void {
+  stopDetailPolling();
+  detailVisible.value = false;
+}
+
+watch(detailVisible, (value) => {
+  if (!value) stopDetailPolling();
+});
+
 watch(
   () => props.visible,
   (value) => {
-    if (!value) return;
+    if (!value) {
+      stopListPolling();
+      stopDetailPolling();
+      detailVisible.value = false;
+      return;
+    }
     page.value = 1;
     resultFilter.value = '';
     void load();
@@ -155,6 +225,11 @@ watch(
 watch(resultFilter, () => {
   page.value = 1;
   void load();
+});
+
+onBeforeUnmount(() => {
+  stopListPolling();
+  stopDetailPolling();
 });
 </script>
 
@@ -261,7 +336,13 @@ watch(resultFilter, () => {
       </div>
     </div>
 
-    <el-drawer v-model="detailVisible" title="批次详情" size="72%" append-to-body>
+    <el-drawer
+      v-model="detailVisible"
+      title="批次详情"
+      size="72%"
+      append-to-body
+      @close="closeDetail"
+    >
       <div v-loading="detailLoading" class="drawer-body">
         <template v-if="detail">
           <el-descriptions :column="3" border size="small">

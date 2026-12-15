@@ -771,21 +771,29 @@ class CrossSeedService:
         scope = [str(item) for item in (downloader_ids or []) if str(item)]
         with self._session_factory() as session:
             begin_immediate_write(session)
-            existing = session.scalar(
-                select(CrossSeedScanJob)
-                .where(
-                    CrossSeedScanJob.status.in_(("PENDING", "RUNNING")),
-                    CrossSeedScanJob.finished_at.is_(None),
-                )
-                .order_by(CrossSeedScanJob.created_at.desc())
-                .limit(1)
+            ongoing = list(
+                session.scalars(
+                    select(CrossSeedScanJob)
+                    .where(
+                        CrossSeedScanJob.status.in_(("PENDING", "RUNNING")),
+                        CrossSeedScanJob.finished_at.is_(None),
+                    )
+                    .order_by(CrossSeedScanJob.created_at.desc())
+                    .limit(20)
+                ).all()
             )
-            if existing is not None:
-                return {
-                    **_scan_view(existing),
-                    "accepted": True,
-                    "detail": "已有扫描任务在排队或执行中",
-                }
+            # 只有既有扫描能覆盖这次请求的范围才复用：全量扫描（空范围）覆盖任何
+            # 请求；同范围重复点击合并；其余情况（比如正在扫 A 又点了扫 B）另建
+            # 一条，否则新范围会被静默忽略。
+            wanted_scope = set(scope)
+            for candidate in ongoing:
+                existing_scope = {str(item) for item in (candidate.downloader_ids or []) if item}
+                if not existing_scope or existing_scope == wanted_scope:
+                    return {
+                        **_scan_view(candidate),
+                        "accepted": True,
+                        "detail": "已有扫描任务在排队或执行中",
+                    }
             job = CrossSeedScanJob(
                 id=new_uuid(),
                 status="PENDING",
@@ -1690,30 +1698,27 @@ class CrossSeedService:
                     updated_at=now,
                 )
             )
+        fresh_skip = {str(reason): int(count) for reason, count in outcome.filtered.items()}
+        if not_new:
+            fresh_skip[CrossSeedBatchItemReason.NOT_NEW.value] = not_new
         with self._session_factory() as session:
             begin_immediate_write(session)
-            for item_row in rows:
-                session.merge(item_row)
+            # 扫描阶段若因进程中断被重试，整批重写（先删后批量插）比逐条 merge
+            # 幂等且快得多：几千个源只是一次 DELETE + 一次 executemany。
+            session.execute(
+                delete(CrossSeedBatchItem).where(CrossSeedBatchItem.batch_id == batch_id)
+            )
+            session.add_all(rows)
             batch = session.get(CrossSeedBatch, batch_id)
             if batch is not None:
-                stats = dict(batch.stats or {})
-                stats.update(
-                    {
-                        "considered": outcome.considered,
-                        "matched": outcome.matched,
-                        "sources": outcome.total,
-                        "not_new": not_new,
-                    }
-                )
-                batch.stats = stats
-                since = dict(batch.skip_reasons or {})
-                for reason, count in outcome.filtered.items():
-                    since[reason] = since.get(reason, 0) + int(count)
-                if not_new:
-                    since[CrossSeedBatchItemReason.NOT_NEW.value] = (
-                        since.get(CrossSeedBatchItemReason.NOT_NEW.value, 0) + not_new
-                    )
-                batch.skip_reasons = since
+                batch.stats = {
+                    **(batch.stats or {}),
+                    "considered": outcome.considered,
+                    "matched": outcome.matched,
+                    "sources": outcome.total,
+                    "not_new": not_new,
+                }
+                batch.skip_reasons = fresh_skip
                 batch.updated_at = now
             session.commit()
 
@@ -1859,6 +1864,7 @@ class CrossSeedService:
 
         slice_size = max(1, min(len(pending), remaining_sources, remaining_adds))
         dispatched = 0
+        cleared_deferrals: list[str] = []
         for item in pending[:slice_size]:
             source = self._source_by_key(item.source_key)
             if source is None:
@@ -1880,7 +1886,7 @@ class CrossSeedService:
             allow_name = name_used < max_name
             if allow_name:
                 name_used += 1
-                self._clear_deferral(item.source_key)
+                cleared_deferrals.append(item.source_key)
             run_id, _, _ = self._persist_run(
                 plan=None,
                 task=task,
@@ -1902,20 +1908,29 @@ class CrossSeedService:
                 run_id=run_id,
             )
             dispatched += 1
+        if cleared_deferrals:
+            self._clear_deferrals(cleared_deferrals)
         if dispatched == 0 and self._pending_item_count(batch_id) == 0:
             self._set_phase(batch_id, CrossSeedBatchPhase.EXECUTE)
             return True
         return True
 
-    def _clear_deferral(self, source_key: str) -> None:
+    def _clear_deferrals(self, source_keys: list[str]) -> None:
         """给了名称召回机会就清掉补跑标记：这次无论结果如何都已真正评估过。"""
 
+        if not source_keys:
+            return
         with self._session_factory() as session:
             begin_immediate_write(session)
-            row = session.get(CrossSeedSource, source_key)
-            if row is not None and row.deferred_at is not None:
-                row.deferred_at = None
-                session.commit()
+            session.execute(
+                update(CrossSeedSource)
+                .where(
+                    CrossSeedSource.source_key.in_(source_keys),
+                    CrossSeedSource.deferred_at.is_not(None),
+                )
+                .values(deferred_at=None, updated_at=utc_now())
+            )
+            session.commit()
 
     def _mark_deferred_if_unresolved(
         self,
@@ -2276,19 +2291,33 @@ class CrossSeedService:
         with self._session_factory() as session:
             begin_immediate_write(session)
             batch = session.get(CrossSeedBatch, batch_id)
-            if batch is None or not batch.task_id:
+            if batch is None:
                 return
-            ids = list(
+            stale_ids: set[str] = set()
+            if batch.task_id:
+                stale_ids.update(
+                    session.scalars(
+                        select(CrossSeedBatch.id)
+                        .where(CrossSeedBatch.task_id == batch.task_id)
+                        .order_by(CrossSeedBatch.started_at.desc())
+                        .offset(_BATCH_ITEM_RETENTION)
+                    ).all()
+                )
+            # 删除任务后批次 task_id 置空，仍要按全局最新 N 个清理它们的明细，
+            # 否则这些「孤儿批次」的明细永远留着。
+            stale_ids.update(
                 session.scalars(
                     select(CrossSeedBatch.id)
-                    .where(CrossSeedBatch.task_id == batch.task_id)
+                    .where(CrossSeedBatch.task_id.is_(None))
                     .order_by(CrossSeedBatch.started_at.desc())
                     .offset(_BATCH_ITEM_RETENTION)
                 ).all()
             )
-            if ids:
+            if stale_ids:
                 session.execute(
-                    delete(CrossSeedBatchItem).where(CrossSeedBatchItem.batch_id.in_(ids))
+                    delete(CrossSeedBatchItem).where(
+                        CrossSeedBatchItem.batch_id.in_(sorted(stale_ids))
+                    )
                 )
             session.commit()
 
@@ -2304,18 +2333,24 @@ class CrossSeedService:
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
+        page = max(1, int(page))
+        page_size = max(1, min(int(page_size), 200))
         query = select(CrossSeedBatch)
         if task_id:
             query = query.where(CrossSeedBatch.task_id == task_id)
         if result:
             query = query.where(CrossSeedBatch.result == result)
-        query = query.order_by(CrossSeedBatch.started_at.desc())
         with self._session_factory() as session:
-            rows = list(session.scalars(query).all())
-        total = len(rows)
-        start = (page - 1) * page_size
+            total = int(session.scalar(select(func.count()).select_from(query.subquery())) or 0)
+            rows = list(
+                session.scalars(
+                    query.order_by(CrossSeedBatch.started_at.desc())
+                    .offset((page - 1) * page_size)
+                    .limit(page_size)
+                ).all()
+            )
         return {
-            "items": [_batch_view(row) for row in rows[start : start + page_size]],
+            "items": [_batch_view(row) for row in rows],
             "total": total,
             "page": page,
             "page_size": page_size,
