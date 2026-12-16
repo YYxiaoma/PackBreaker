@@ -1,11 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { KeyRound, LogOut, Monitor, Moon, Sun } from '@lucide/vue';
+import {
+  Compass,
+  GraduationCap,
+  KeyRound,
+  LogOut,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Sun,
+} from '@lucide/vue';
 import { ElMessage } from 'element-plus';
 
 import { ApiProblem } from '../api/client';
 import { getSystemHealth } from '../api/system';
 import { useAuthStore } from '../stores/auth';
+import { useOnboardingStore } from '../stores/onboarding';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -17,10 +27,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean];
   'update:themeMode': [value: ThemeMode];
+  startTour: [];
+  closed: [];
   logout: [];
 }>();
 
 const auth = useAuthStore();
+const onboarding = useOnboardingStore();
+const checklistHidden = computed(() => onboarding.preferences?.checklist_hidden ?? false);
 const version = ref('—');
 const passwordDialogVisible = ref(false);
 const currentPassword = ref('');
@@ -47,6 +61,11 @@ async function refresh(): Promise<void> {
   } catch (caught) {
     ElMessage.error(caught instanceof ApiProblem ? caught.message : '读取用户信息失败');
   }
+}
+
+async function restoreChecklist(): Promise<void> {
+  await onboarding.updatePreferences({ checklist_hidden: false, checklist_collapsed: false });
+  if (!onboarding.error) ElMessage.success('已恢复「快速上手」清单');
 }
 
 function resetPasswordForm(): void {
@@ -81,7 +100,13 @@ async function changePassword(): Promise<void> {
 </script>
 
 <template>
-  <el-drawer v-model="visible" title="管理员" size="390px" class="user-menu-drawer">
+  <el-drawer
+    v-model="visible"
+    title="管理员"
+    size="390px"
+    class="user-menu-drawer"
+    @closed="emit('closed')"
+  >
     <div class="user-drawer-profile">
       <span class="user-drawer-avatar">{{ initial }}</span>
       <div>
@@ -100,6 +125,22 @@ async function changePassword(): Promise<void> {
         <el-radio-button value="dark"><Moon :size="14" />深色</el-radio-button>
         <el-radio-button value="system"><Monitor :size="14" />跟随系统</el-radio-button>
       </el-radio-group>
+    </section>
+
+    <section class="user-drawer-section">
+      <div class="user-drawer-section-title"><Compass :size="16" />新手引导</div>
+      <el-button class="user-drawer-tour" @click="emit('startTour')">
+        <GraduationCap :size="15" />新手引导演示
+      </el-button>
+      <p class="user-drawer-hint">重新播放界面导览，约半分钟，可随时跳过。</p>
+      <el-button
+        v-if="checklistHidden"
+        class="user-drawer-tour user-drawer-restore"
+        :loading="onboarding.saving"
+        @click="restoreChecklist"
+      >
+        <RefreshCw :size="15" />恢复上手清单
+      </el-button>
     </section>
 
     <section class="user-drawer-actions">
@@ -248,6 +289,18 @@ async function changePassword(): Promise<void> {
 .admin-inbox-copy > span:not(.admin-inbox-title-row) {
   color: var(--muted);
   font-size: 13px;
+}
+.user-drawer-tour {
+  width: 100%;
+}
+.user-drawer-restore {
+  margin-top: 10px;
+}
+.user-drawer-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .user-drawer-actions {
   display: grid;

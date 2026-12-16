@@ -3073,3 +3073,28 @@ class CrossSeedHashQuery(Base):
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class OnboardingPreference(Base):
+    """新手引导偏好单例：漫游已读版本与上手清单的收起/隐藏状态。
+
+    只记录界面偏好，不参与业务判定；清单完成度始终由真实业务数据实时派生。
+    """
+
+    __tablename__ = "onboarding_preference"
+    __table_args__ = (
+        CheckConstraint("id = 'default'", name="ck_onboarding_preference_singleton"),
+        CheckConstraint(
+            "tour_seen_version >= 0",
+            name="ck_onboarding_preference_tour_seen_version",
+        ),
+        CheckConstraint("version >= 1", name="ck_onboarding_preference_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default="default")
+    tour_seen_version: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
+    checklist_collapsed: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    checklist_hidden: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    version: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
