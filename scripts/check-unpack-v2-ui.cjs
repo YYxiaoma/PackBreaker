@@ -126,6 +126,28 @@ const fulfillJson = (route, body, status = 200) =>
   await page.route("**/api/v1/system/release-notes", (route) =>
     fulfillJson(route, { current_version: "1.1.4", entries: [] }),
   );
+  const onboardingState = {
+    generated_at: now,
+    tour: { current_version: 1, seen_version: 1, should_auto_start: false },
+    preferences: { checklist_collapsed: false, checklist_hidden: true },
+    checklist: { items: [], completed_count: 0, total_count: 0, all_completed: true },
+  };
+  await page.route("**/api/v1/onboarding", (route) => {
+    if (route.request().method() === "GET") return fulfillJson(route, onboardingState);
+    return fulfillJson(
+      route,
+      { code: "METHOD_NOT_ALLOWED", detail: "v2 E2E onboarding method" },
+      405,
+    );
+  });
+  await page.route("**/api/v1/onboarding/preferences", (route) => {
+    if (route.request().method() === "PUT") return fulfillJson(route, onboardingState);
+    return fulfillJson(
+      route,
+      { code: "METHOD_NOT_ALLOWED", detail: "v2 E2E onboarding method" },
+      405,
+    );
+  });
   await page.route("**/api/v1/system/upgrade", (route) =>
     fulfillJson(route, {
       current_version: "1.1.4",
