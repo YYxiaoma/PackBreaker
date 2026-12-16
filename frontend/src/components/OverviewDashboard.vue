@@ -17,8 +17,11 @@ import {
   Zap,
 } from '@lucide/vue';
 import { getSystemHealth, type SystemHealth, type SystemHealthCheck } from '../api/system';
+import OnboardingChecklist from './OnboardingChecklist.vue';
+import { useOnboardingStore } from '../stores/onboarding';
 
 const emit = defineEmits<{ navigate: [page: string] }>();
+const onboarding = useOnboardingStore();
 const health = ref<SystemHealth | null>(null);
 const busy = ref(false);
 const loadError = ref('');
@@ -137,6 +140,8 @@ async function refresh(): Promise<void> {
     if (disposed || currentId !== requestId) return;
     health.value = next;
     loadError.value = '';
+    // 随总览轮询/手动刷新一起刷新上手清单，也让首次拉取失败后能自愈。
+    if (!onboarding.loading) void onboarding.load();
   } catch {
     if (disposed || currentId !== requestId) return;
     loadError.value = health.value
@@ -165,6 +170,8 @@ onUnmounted(() => {
       </div>
       <div class="overview-mountain" aria-hidden="true">让获取更简单</div>
     </header>
+
+    <OnboardingChecklist @navigate="emit('navigate', $event)" />
 
     <div v-if="busy && !health" class="overview-loading" role="status">
       <RefreshCw :size="18" class="spin" /> 正在读取系统状态…

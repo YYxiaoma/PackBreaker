@@ -22,6 +22,7 @@ from backend.app.api.media_coverage import router as media_coverage_router
 from backend.app.api.monitoring import router as monitoring_router
 from backend.app.api.movie_dedup import router as movie_dedup_router
 from backend.app.api.notifications import router as notification_router
+from backend.app.api.onboarding import router as onboarding_router
 from backend.app.api.site_assets import router as site_assets_router
 from backend.app.api.sites import router as site_router
 from backend.app.api.system import router as system_router
@@ -135,6 +136,7 @@ _HTTP_EXACT_RESOURCE_LABELS: dict[str, str] = {
 _HTTP_RESOURCE_LABELS: tuple[tuple[str, str], ...] = (
     ("/api/v1/notifications/inbox", "站内通知"),
     ("/api/v1/notification-channels", "通知渠道"),
+    ("/api/v1/onboarding", "新手引导"),
     ("/api/v1/system/health", "系统健康状态"),
     ("/api/v1/system/logs/export", "运行日志导出"),
     ("/api/v1/system/logs", "运行日志"),
@@ -804,6 +806,7 @@ def create_app(
     app.include_router(site_assets_router, prefix="/api/v1")
     app.include_router(notification_router, prefix="/api/v1")
     app.include_router(monitoring_router, prefix="/api/v1")
+    app.include_router(onboarding_router, prefix="/api/v1")
     app.include_router(site_router, prefix="/api/v1")
     app.include_router(system_router, prefix="/api/v1")
     app.include_router(torrent_yield_router, prefix="/api/v1")

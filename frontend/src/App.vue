@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import {
   LayoutDashboard,
   ListChecks,
@@ -38,6 +39,7 @@ import AuthGate from './components/AuthGate.vue';
 import PasswordChangeGate from './components/PasswordChangeGate.vue';
 import UserMenuDrawer from './components/UserMenuDrawer.vue';
 import NotificationInboxDrawer from './components/NotificationInboxDrawer.vue';
+import OnboardingTour from './components/OnboardingTour.vue';
 import VersionPopover from './components/VersionPopover.vue';
 import packBreakerIcon from './assets/packbreaker-icon.png';
 import AboutPage from './components/AboutPage.vue';
@@ -54,10 +56,15 @@ import {
   type SecondaryRoute,
 } from './navigation';
 import { useAuthStore } from './stores/auth';
+import { useOnboardingStore } from './stores/onboarding';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 
 const auth = useAuthStore();
+const onboarding = useOnboardingStore();
+const { tourOpen } = storeToRefs(onboarding);
+let autoTourHandled = false;
+let pendingTourAfterDrawer = false;
 const versionPopover = ref<InstanceType<typeof VersionPopover> | null>(null);
 const userDrawerVisible = ref(false);
 const notificationDrawerVisible = ref(false);
@@ -225,6 +232,45 @@ function selectRoute(target: string): void {
   route.value = normalizeRoute(target);
 }
 
+async function loadOnboarding(): Promise<void> {
+  await onboarding.load();
+  await maybeAutoStartTour();
+}
+
+async function maybeAutoStartTour(): Promise<void> {
+  if (autoTourHandled) return;
+  const ready = auth.authenticated && !auth.mustChangePassword;
+  if (!ready || route.value !== '总览' || !onboarding.state) return;
+  if (!onboarding.state.tour.should_auto_start) {
+    autoTourHandled = true;
+    return;
+  }
+  autoTourHandled = true;
+  await nextTick();
+  onboarding.openTour();
+}
+
+function handleTourClose(): void {
+  autoTourHandled = true;
+  tourOpen.value = false;
+  void onboarding.markTourSeen();
+}
+
+function startTourFromMenu(): void {
+  pendingTourAfterDrawer = true;
+  userDrawerVisible.value = false;
+}
+
+async function handleUserDrawerClosed(): Promise<void> {
+  if (!pendingTourAfterDrawer) return;
+  pendingTourAfterDrawer = false;
+  autoTourHandled = true;
+  if (route.value !== '总览') route.value = '总览';
+  if (!onboarding.state) await onboarding.load();
+  await nextTick();
+  onboarding.openTour();
+}
+
 watch(
   route,
   (v) => {
@@ -232,6 +278,9 @@ watch(
     location.hash = encodeURIComponent(v);
     document.title = 'PackBreaker · ' + v;
     mobile.value = false;
+    if (v === '总览' && auth.authenticated && !auth.mustChangePassword) {
+      void loadOnboarding();
+    }
   },
   { immediate: true },
 );
@@ -265,12 +314,21 @@ watch(
       unreadCount.value = 0;
       userDrawerVisible.value = false;
       notificationDrawerVisible.value = false;
+      autoTourHandled = false;
+      onboarding.reset();
       return;
     }
     void refreshUnreadCount();
     unreadTimer = setInterval(() => void refreshUnreadCount(), 30_000);
+    void loadOnboarding();
   },
   { immediate: true },
+);
+watch(
+  () => onboarding.state?.tour.should_auto_start ?? false,
+  (shouldAutoStart) => {
+    if (shouldAutoStart) void maybeAutoStartTour();
+  },
 );
 
 async function refreshUnreadCount(): Promise<void> {
@@ -323,11 +381,18 @@ function openVersionPopover(): void {
           <VersionPopover ref="versionPopover" />
         </span>
       </div>
-      <nav aria-label="主导航">
+      <nav aria-label="主导航" data-tour="nav">
         <template v-for="item in nav" :key="item.name">
           <button
             type="button"
             :class="['nav-item nav-primary', { active: getPrimaryRoute(route) === item.name }]"
+            :data-tour="
+              item.name === '任务中心'
+                ? 'nav-tasks'
+                : item.name === '配置中心'
+                  ? 'nav-config'
+                  : undefined
+            "
             :aria-current="getPrimaryRoute(route) === item.name ? 'page' : undefined"
             :aria-expanded="item.children.length ? expandedPrimary.includes(item.name) : undefined"
             @click="selectPrimaryRoute(item.name)"
@@ -426,6 +491,7 @@ function openVersionPopover(): void {
           </button>
           <button
             class="top-user user-menu-trigger"
+            data-tour="user-menu"
             aria-label="打开管理员菜单"
             @click="userDrawerVisible = true"
           >
@@ -462,10 +528,13 @@ function openVersionPopover(): void {
       :theme-mode="themeMode"
       @update:theme-mode="themeMode = $event"
       @logout="logout"
+      @start-tour="startTourFromMenu"
+      @closed="handleUserDrawerClosed"
     />
     <NotificationInboxDrawer
       v-model="notificationDrawerVisible"
       @unread-change="unreadCount = $event"
     />
+    <OnboardingTour v-model="tourOpen" @close="handleTourClose" />
   </div>
 </template>

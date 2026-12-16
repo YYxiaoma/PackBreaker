@@ -6292,6 +6292,183 @@
         "title": "NotificationTemporaryProbeRequest",
         "type": "object"
       },
+      "OnboardingChecklistItemResponse": {
+        "properties": {
+          "completed": {
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "optional": {
+            "title": "Optional",
+            "type": "boolean"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "hint",
+          "route",
+          "optional",
+          "completed"
+        ],
+        "title": "OnboardingChecklistItemResponse",
+        "type": "object"
+      },
+      "OnboardingChecklistResponse": {
+        "properties": {
+          "all_completed": {
+            "title": "All Completed",
+            "type": "boolean"
+          },
+          "completed_count": {
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingChecklistItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "completed_count",
+          "total_count",
+          "all_completed"
+        ],
+        "title": "OnboardingChecklistResponse",
+        "type": "object"
+      },
+      "OnboardingPreferencesResponse": {
+        "properties": {
+          "checklist_collapsed": {
+            "title": "Checklist Collapsed",
+            "type": "boolean"
+          },
+          "checklist_hidden": {
+            "title": "Checklist Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checklist_collapsed",
+          "checklist_hidden"
+        ],
+        "title": "OnboardingPreferencesResponse",
+        "type": "object"
+      },
+      "OnboardingPreferencesUpdateRequest": {
+        "properties": {
+          "checklist_collapsed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checklist Collapsed"
+          },
+          "checklist_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checklist Hidden"
+          },
+          "tour_seen_version": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Seen Version"
+          }
+        },
+        "title": "OnboardingPreferencesUpdateRequest",
+        "type": "object"
+      },
+      "OnboardingStateResponse": {
+        "properties": {
+          "checklist": {
+            "$ref": "#/components/schemas/OnboardingChecklistResponse"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/OnboardingPreferencesResponse"
+          },
+          "tour": {
+            "$ref": "#/components/schemas/OnboardingTourResponse"
+          }
+        },
+        "required": [
+          "generated_at",
+          "tour",
+          "preferences",
+          "checklist"
+        ],
+        "title": "OnboardingStateResponse",
+        "type": "object"
+      },
+      "OnboardingTourResponse": {
+        "properties": {
+          "current_version": {
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "seen_version": {
+            "title": "Seen Version",
+            "type": "integer"
+          },
+          "should_auto_start": {
+            "title": "Should Auto Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "current_version",
+          "seen_version",
+          "should_auto_start"
+        ],
+        "title": "OnboardingTourResponse",
+        "type": "object"
+      },
       "OperationalLogEntryResponse": {
         "properties": {
           "event_code": {
@@ -21508,6 +21685,148 @@
         "summary": "Inbox Notification Action",
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/api/v1/onboarding": {
+      "get": {
+        "description": "只读聚合：不探测站点/下载器，不写任何业务表。",
+        "operationId": "get_onboarding_state_api_v1_onboarding_get",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Onboarding State",
+        "tags": [
+          "onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/preferences": {
+      "put": {
+        "description": "只写引导偏好；省略的字段保持当前值。",
+        "operationId": "update_onboarding_preferences_api_v1_onboarding_preferences_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_csrf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Csrf"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingPreferencesUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Onboarding Preferences",
+        "tags": [
+          "onboarding"
         ]
       }
     },

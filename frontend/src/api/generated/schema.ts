@@ -1615,6 +1615,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/onboarding': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Onboarding State
+     * @description 只读聚合：不探测站点/下载器，不写任何业务表。
+     */
+    get: operations['get_onboarding_state_api_v1_onboarding_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/onboarding/preferences': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update Onboarding Preferences
+     * @description 只写引导偏好；省略的字段保持当前值。
+     */
+    put: operations['update_onboarding_preferences_api_v1_onboarding_preferences_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/sites': {
     parameters: {
       query?: never;
@@ -4750,6 +4790,68 @@ export interface components {
        * @enum {string}
        */
       type: 'TELEGRAM' | 'SERVERCHAN';
+    };
+    /** OnboardingChecklistItemResponse */
+    OnboardingChecklistItemResponse: {
+      /** Completed */
+      completed: boolean;
+      /** Hint */
+      hint: string;
+      /** Key */
+      key: string;
+      /** Optional */
+      optional: boolean;
+      /** Route */
+      route: string;
+      /** Title */
+      title: string;
+    };
+    /** OnboardingChecklistResponse */
+    OnboardingChecklistResponse: {
+      /** All Completed */
+      all_completed: boolean;
+      /** Completed Count */
+      completed_count: number;
+      /** Items */
+      items: components['schemas']['OnboardingChecklistItemResponse'][];
+      /** Total Count */
+      total_count: number;
+    };
+    /** OnboardingPreferencesResponse */
+    OnboardingPreferencesResponse: {
+      /** Checklist Collapsed */
+      checklist_collapsed: boolean;
+      /** Checklist Hidden */
+      checklist_hidden: boolean;
+    };
+    /** OnboardingPreferencesUpdateRequest */
+    OnboardingPreferencesUpdateRequest: {
+      /** Checklist Collapsed */
+      checklist_collapsed?: boolean | null;
+      /** Checklist Hidden */
+      checklist_hidden?: boolean | null;
+      /** Tour Seen Version */
+      tour_seen_version?: number | null;
+    };
+    /** OnboardingStateResponse */
+    OnboardingStateResponse: {
+      checklist: components['schemas']['OnboardingChecklistResponse'];
+      /**
+       * Generated At
+       * Format: date-time
+       */
+      generated_at: string;
+      preferences: components['schemas']['OnboardingPreferencesResponse'];
+      tour: components['schemas']['OnboardingTourResponse'];
+    };
+    /** OnboardingTourResponse */
+    OnboardingTourResponse: {
+      /** Current Version */
+      current_version: number;
+      /** Seen Version */
+      seen_version: number;
+      /** Should Auto Start */
+      should_auto_start: boolean;
     };
     /** OperationalLogEntryResponse */
     OperationalLogEntryResponse: {
@@ -10814,6 +10916,75 @@ export interface operations {
           'application/json': {
             [key: string]: unknown;
           };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_onboarding_state_api_v1_onboarding_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OnboardingStateResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  update_onboarding_preferences_api_v1_onboarding_preferences_put: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path?: never;
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OnboardingPreferencesUpdateRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OnboardingStateResponse'];
         };
       };
       /** @description Validation Error */

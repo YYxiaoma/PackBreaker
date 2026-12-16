@@ -38,6 +38,7 @@ def test_alembic_upgrade_creates_m1_core_schema(tmp_path: Path) -> None:
         "task_risk_summary",
         "task_approval",
         "notification_channel",
+        "onboarding_preference",
         "notification_outbox",
         "admin_notification",
         "ai_agent_setting",
