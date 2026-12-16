@@ -1,16 +1,16 @@
 {
   "format_version": 2,
-  "version": "1.4.0",
-  "tag": "v1.4.0",
-  "commit": "207958fda11c8bee612eac130c6d52ca9bdede48",
+  "version": "1.4.1",
+  "tag": "v1.4.1",
+  "commit": "081b10d10c01ee6e1fad1d1b9e343a69516821c2",
   "platform": "multi",
   "platforms": [
     "linux/amd64",
     "linux/arm64"
   ],
   "image": "ghcr.io/yyxiaoma/packbreaker",
-  "image_digest": "sha256:8f8c659f3efba998323a454ae18f034d63febb46bd321470a8c4c387159a6c67",
-  "immutable_image": "ghcr.io/yyxiaoma/packbreaker@sha256:8f8c659f3efba998323a454ae18f034d63febb46bd321470a8c4c387159a6c67",
-  "alembic_revision": "0076_cross_seed_deferred_source",
-  "release_workflow_run_id": 49539773322
+  "image_digest": "sha256:f320ffae0841ac22f0eebc2a4560f69dbcaba4ede6230c06b9a1204b0421f194",
+  "immutable_image": "ghcr.io/yyxiaoma/packbreaker@sha256:f320ffae0841ac22f0eebc2a4560f69dbcaba4ede6230c06b9a1204b0421f194",
+  "alembic_revision": "0077_onboarding_preference",
+  "release_workflow_run_id": 49801544071
 }
