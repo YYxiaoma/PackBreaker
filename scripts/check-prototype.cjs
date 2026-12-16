@@ -215,6 +215,21 @@ const path = require('node:path');
       verification_level:id==='task-e2e-execute'?'CLIENT_CHECK_REQUIRED':'FULL_VERIFIED',
     });
     const fulfillJson=(route,body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+    // 新手引导接口：既有门禁保持无引导打扰（已看过漫游、清单已完成且隐藏），只验证请求被显式 mock。
+    const e2eOnboardingState=()=>({
+      generated_at:now(),
+      tour:{current_version:1,seen_version:1,should_auto_start:false},
+      preferences:{checklist_collapsed:false,checklist_hidden:true},
+      checklist:{items:[],completed_count:0,total_count:0,all_completed:true},
+    });
+    await page.route('**/api/v1/onboarding',route=>{
+      if(route.request().method()==='GET')return fulfillJson(route,e2eOnboardingState());
+      return fulfillJson(route,{code:'METHOD_NOT_ALLOWED',detail:'E2E onboarding method'},405);
+    });
+    await page.route('**/api/v1/onboarding/preferences',route=>{
+      if(route.request().method()==='PUT')return fulfillJson(route,e2eOnboardingState());
+      return fulfillJson(route,{code:'METHOD_NOT_ALLOWED',detail:'E2E onboarding method'},405);
+    });
     // Template listing is a first-class Task Center API; keep the browser gate fully isolated.
     await page.route('**/api/v1/unpack/templates',route=>fulfillJson(route,{items:[]}));
     await page.route('**/api/v1/system/health',route=>fulfillJson(route,{
