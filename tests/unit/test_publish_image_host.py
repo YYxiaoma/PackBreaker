@@ -182,6 +182,13 @@ def test_compose_description_and_settings_mask() -> None:
     )
     assert again == text
 
+    deduped = compose_publish_description(
+        "正文\n感谢 FRDS 提供原盘\n感谢 FRDS 提供原盘\nThanks to the encoder",
+        image_urls=[],
+    )
+    assert deduped.count("感谢 FRDS 提供原盘") == 1
+    assert "Thanks to the encoder" in deduped
+
     settings = {"image_host": _cfg(auth_token="real-secret")}
     masked = mask_image_host_settings(settings)
     assert masked["image_host"]["auth_token"] == MASKED_SECRET

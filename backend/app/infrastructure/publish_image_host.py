@@ -358,10 +358,31 @@ async def download_remote_image(
     return DownloadedImage(data=data, content_type=content_type, filename=filename)
 
 
+_THANKS_LINE = re.compile(
+    r"^\s*(?:thanks|thank you|thx|感谢|鸣谢|特别感谢|特别鸣谢)\b[:：,，\s\-—]*",
+    re.IGNORECASE,
+)
+
+
+def _dedupe_thanks_lines(text: str) -> str:
+    """去除简介中重复的致谢行，保留第一次出现。"""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if _THANKS_LINE.match(stripped):
+            key = re.sub(r"\s+", " ", stripped).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def compose_publish_description(
     description: str, *, image_urls: list[str], poster_url: str = ""
 ) -> str:
-    text = (description or "").strip()
+    text = _dedupe_thanks_lines((description or "").strip())
     extras: list[str] = []
     if poster_url and poster_url not in text:
         extras.append(f"[img]{poster_url}[/img]")

@@ -5,6 +5,7 @@ import { toApiProblem } from '../../api/client';
 import {
   deletePublishTask,
   getPublishCatalog,
+  getPublishStats,
   listPublishTasks,
   type PublishCatalogItem,
   type PublishTaskSummary,
@@ -24,6 +25,7 @@ const typeFilter = ref<'' | PublishTaskType>('');
 const statusFilter = ref('');
 const search = ref('');
 const catalogSites = ref<PublishCatalogItem[]>([]);
+const publishStats = ref<Awaited<ReturnType<typeof getPublishStats>> | null>(null);
 const createVisible = ref(false);
 const createType = ref<PublishTaskType>('ONE_SEED_MULTI_SITE');
 const queueVisible = ref(false);
@@ -121,6 +123,14 @@ async function loadSites(): Promise<void> {
   }
 }
 
+async function loadStats(): Promise<void> {
+  try {
+    publishStats.value = await getPublishStats();
+  } catch {
+    publishStats.value = null;
+  }
+}
+
 async function loadTasks(): Promise<void> {
   loading.value = tasks.value.length === 0;
   error.value = null;
@@ -134,6 +144,7 @@ async function loadTasks(): Promise<void> {
     });
     tasks.value = data.items;
     total.value = data.total;
+    void loadStats();
   } catch (caught) {
     error.value = toApiProblem(caught).message;
   } finally {
@@ -248,6 +259,21 @@ onUnmounted(() => {
           </template>
         </el-dropdown>
       </header>
+
+      <div class="publish-stats">
+        <div class="publish-stat">
+          <span>累计发布成功</span>
+          <strong>{{ publishStats?.total_success ?? 0 }}</strong>
+        </div>
+        <div class="publish-stat">
+          <span>累计失败/待人工</span>
+          <strong class="tone-danger">{{ publishStats?.total_failed ?? 0 }}</strong>
+        </div>
+        <div class="publish-stat">
+          <span>覆盖站点</span>
+          <strong>{{ publishStats?.sites.length ?? 0 }}</strong>
+        </div>
+      </div>
 
       <div class="filter-bar">
         <div class="pill-group">
@@ -467,6 +493,32 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.4;
+}
+.publish-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 4px;
+}
+.publish-stat {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.publish-stat span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.publish-stat strong {
+  font-size: 18px;
+  color: var(--ink);
+}
+.publish-stat strong.tone-danger {
+  color: var(--danger, #b42318);
 }
 .filter-bar {
   display: flex;
