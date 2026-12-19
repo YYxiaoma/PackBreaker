@@ -10,13 +10,12 @@ def test_all_dockerfile_base_images_are_digest_pinned() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     from_lines = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
 
-    assert len(from_lines) == 3
+    assert len(from_lines) == 5
     for line in from_lines:
         image = line.split()[1]
         assert re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image), line
     assert "node:22.23.2-bookworm-slim@sha256:" in from_lines[0]
-    assert "python:3.11.16-slim-bookworm@sha256:" in from_lines[1]
-    assert "python:3.11.16-slim-bookworm@sha256:" in from_lines[2]
+    assert all("python:3.11.16-alpine@sha256:" in line for line in from_lines[1:])
 
 
 def test_release_workflow_binds_linux_amd64_digest_sbom_and_manifest() -> None:

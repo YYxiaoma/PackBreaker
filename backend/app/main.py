@@ -23,6 +23,7 @@ from backend.app.api.monitoring import router as monitoring_router
 from backend.app.api.movie_dedup import router as movie_dedup_router
 from backend.app.api.notifications import router as notification_router
 from backend.app.api.onboarding import router as onboarding_router
+from backend.app.api.publish import router as publish_router
 from backend.app.api.site_assets import router as site_assets_router
 from backend.app.api.sites import router as site_router
 from backend.app.api.system import router as system_router
@@ -58,6 +59,7 @@ from backend.app.application.movie_dedup import MovieDedupService
 from backend.app.application.movie_dedup_driver import MovieDedupDriver
 from backend.app.application.notification_driver import NotificationDriver
 from backend.app.application.notifications import NotificationService
+from backend.app.application.publish import PublishDriver, PublishService
 from backend.app.application.secrets import SecretStore
 from backend.app.application.seeding_health import (
     SeedingHealthService,
@@ -347,6 +349,14 @@ def create_app(
             statistics_history_days=resolved_settings.site_statistics_history_days,
         )
         app.state.site_service = site_service
+        publish_service = PublishService(
+            resolved_runtime.session_factory,
+            secret_store,
+            data_root=resolved_settings.data_dir,
+            downloader_service=downloader_service,
+            ai_agent_service=ai_agent_service,
+        )
+        app.state.publish_service = publish_service
         site_assets_service = SiteAssetsService(
             resolved_runtime.session_factory,
             timezone=resolved_settings.timezone,
@@ -678,6 +688,11 @@ def create_app(
             approval_service=None,
         )
         app.state.ai_telegram_driver = ai_telegram_driver
+        publish_driver = PublishDriver(
+            app.state.publish_service,
+            interval_seconds=2.0,
+        )
+        app.state.publish_driver = publish_driver
         cookiecloud_driver.start()
         site_statistics_driver.start()
         media_coverage_driver.start()
@@ -685,6 +700,7 @@ def create_app(
         unpack_template_import_driver.start()
         backup_driver.start()
         ai_telegram_driver.start()
+        publish_driver.start()
         resource_sampler = SystemResourceSampler()
         app.state.resource_sampler = resource_sampler
         resource_sampler.start()
@@ -697,6 +713,7 @@ def create_app(
             await index_refresh_driver.stop()
             await media_coverage_service.shutdown()
             await resource_sampler.stop()
+            await publish_driver.stop()
             await ai_telegram_driver.stop()
             await backup_driver.stop()
             await site_statistics_driver.stop()
@@ -807,6 +824,7 @@ def create_app(
     app.include_router(notification_router, prefix="/api/v1")
     app.include_router(monitoring_router, prefix="/api/v1")
     app.include_router(onboarding_router, prefix="/api/v1")
+    app.include_router(publish_router, prefix="/api/v1")
     app.include_router(site_router, prefix="/api/v1")
     app.include_router(system_router, prefix="/api/v1")
     app.include_router(torrent_yield_router, prefix="/api/v1")

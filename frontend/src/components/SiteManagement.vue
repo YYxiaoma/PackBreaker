@@ -15,6 +15,7 @@ import type {
   SiteTemporaryProbeInput,
 } from '../api/sites';
 import { useSiteStore } from '../stores/sites';
+import { getPublishCatalog, setSitePublish } from '../api/publish';
 import {
   formatSiteBytes as formatBytes,
   formatSiteDate,
@@ -49,6 +50,8 @@ interface SiteDraft {
   clearProxyPassword: boolean;
   proxyCredentialConfigured: boolean;
   enableAfterSave: boolean;
+  publishEnabled: boolean;
+  publishProfileName: string;
 }
 
 const store = useSiteStore();
@@ -116,7 +119,10 @@ const draft = reactive<SiteDraft>({
   clearProxyPassword: false,
   proxyCredentialConfigured: false,
   enableAfterSave: true,
+  publishEnabled: false,
+  publishProfileName: '',
 });
+const originalPublishEnabled = ref(false);
 
 const editing = computed(() => draft.id !== null);
 let disposed = false;
@@ -242,6 +248,8 @@ function resetDraft() {
     clearProxyPassword: false,
     proxyCredentialConfigured: false,
     enableAfterSave: true,
+    publishEnabled: false,
+    publishProfileName: '',
   });
 }
 
@@ -272,6 +280,20 @@ function openCreate() {
   dialog.value = true;
 }
 
+async function loadPublishSetting(siteId: string): Promise<void> {
+  try {
+    const catalog = await getPublishCatalog();
+    const found = catalog.items.find((entry) => entry.site_id === siteId);
+    draft.publishEnabled = Boolean(found?.enabled);
+    draft.publishProfileName = found?.profile_name ? `${found.profile_name}（内置）` : '';
+    originalPublishEnabled.value = draft.publishEnabled;
+  } catch {
+    draft.publishEnabled = false;
+    draft.publishProfileName = '';
+    originalPublishEnabled.value = false;
+  }
+}
+
 function openEdit(item: Site) {
   resetDraft();
   Object.assign(draft, {
@@ -294,6 +316,7 @@ function openEdit(item: Site) {
     proxyCredentialConfigured: item.proxy_credential_configured,
   });
   dialog.value = true;
+  void loadPublishSetting(item.id);
 }
 
 function openDetail(item: Site) {
@@ -534,13 +557,26 @@ async function save() {
             : {}),
         };
       }
-      if (!Object.keys(patch).length) {
+      const publishChanged = draft.publishEnabled !== originalPublishEnabled.value;
+      if (!Object.keys(patch).length && !publishChanged) {
         dialog.value = false;
         ElMessage.info('配置没有变化');
         return;
       }
-      await store.update(current, patch);
-      ElMessage.success('站点配置已保存；连接相关变更会自动停用，可重新启用或按需测试连接');
+      if (Object.keys(patch).length) {
+        await store.update(current, patch);
+      }
+      if (publishChanged) {
+        await setSitePublish(current.id, draft.publishEnabled);
+        originalPublishEnabled.value = draft.publishEnabled;
+        ElMessage.success(
+          draft.publishEnabled
+            ? '发种设置已保存：已启用该站点发种'
+            : '发种设置已保存：已关闭该站点发种',
+        );
+      } else {
+        ElMessage.success('站点配置已保存；连接相关变更会自动停用，可重新启用或按需测试连接');
+      }
     } else {
       const payload: SiteCreateInput = {
         name: draft.name.trim(),
@@ -1054,6 +1090,28 @@ async function remove(item: Site) {
             <el-radio :value="false">停用</el-radio>
           </el-radio-group>
         </el-form-item>
+
+        <section v-if="editing" class="publish-setting-section">
+          <h4>发种</h4>
+          <div class="publish-setting-row">
+            <div>
+              <strong>启用发种</strong>
+              <p>允许该站点作为发种目标站</p>
+            </div>
+            <el-switch v-model="draft.publishEnabled" />
+          </div>
+          <div class="publish-setting-info">
+            <div class="publish-setting-info-row">
+              <span>内置发布规范</span>
+              <strong>{{ draft.publishProfileName || '未匹配到内置规范' }}</strong>
+            </div>
+            <p>由应用内置维护，随版本更新，不可编辑</p>
+          </div>
+          <p class="publish-setting-hint">
+            发种规范（字段映射、分类、截图与简介格式、禁转规则、独立 infohash
+            标签）均已内置，无需手动配置。
+          </p>
+        </section>
       </el-form>
       <template #footer>
         <el-button
@@ -1367,5 +1425,56 @@ async function remove(item: Site) {
 
 .site-status-dot--failed {
   background: var(--el-color-danger);
+}
+
+.publish-setting-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.publish-setting-section h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.publish-setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.publish-setting-row strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.publish-setting-row p,
+.publish-setting-info p,
+.publish-setting-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.publish-setting-info {
+  background: #f7f9fc;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.publish-setting-info-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.publish-setting-info-row span {
+  color: var(--muted);
+}
+.publish-setting-hint {
+  margin: 0;
 }
 </style>

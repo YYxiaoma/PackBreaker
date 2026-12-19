@@ -62,6 +62,20 @@ export const TOUR_STEPS: readonly TourStepDefinition[] = [
     placement: 'right',
   },
   {
+    key: 'publish',
+    title: '发种任务：一种多站 / 一站多种 / 自制发种',
+    description:
+      '「任务中心 → 发种任务」里可以：把 1 个种子发到多个站点（一种多站）、把之前发过的多个种子一次转到新站（一站多种），或对本地影片制种后发布（自制发种）。列表操作有「审核」「队列」「删除」；已有站点发布中或已发布的任务不可再审核。',
+    target: '',
+  },
+  {
+    key: 'publish-review',
+    title: '审核页与发布队列',
+    description:
+      '打开审核页检查 AI 修正标注（可逐字段还原）、默认 5 张截图与预检结果，勾选目标站后确认发布；发布记录在「队列」中查看，失败或加种失败可以重试。发种配置在「配置中心 → 发种配置」。',
+    target: '',
+  },
+  {
     key: 'account',
     title: '搜索、通知与管理员菜单',
     description:

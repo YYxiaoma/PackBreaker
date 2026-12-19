@@ -29,6 +29,7 @@ from backend.app.infrastructure.adapters.downloaders import (
     DownloaderAdapterFactory,
     DownloaderTorrent,
     DownloaderTorrentListAdapter,
+    DownloaderTrackerAppendAdapter,
     QbittorrentWriteAdapter,
     TransmissionWriteAdapter,
 )
@@ -218,6 +219,28 @@ class DownloaderService:
                 code=exc.code,
                 status=502,
                 title="读取下载器种子失败",
+                detail=str(exc),
+            ) from exc
+
+    async def add_trackers(
+        self, downloader_id: str, torrent_hash: str, urls: tuple[str, ...]
+    ) -> None:
+        binding = self.write_binding(downloader_id)
+        adapter = cast(DownloaderTrackerAppendAdapter, binding.adapter)
+        try:
+            await adapter.add_trackers(torrent_hash, urls)
+        except DownloaderAdapterError as exc:
+            raise ApplicationError(
+                code=exc.code,
+                status=502,
+                title="向下载器追加 tracker 失败",
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise ApplicationError(
+                code="DOWNLOADER_INVALID_INPUT",
+                status=422,
+                title="tracker 地址无效",
                 detail=str(exc),
             ) from exc
 
