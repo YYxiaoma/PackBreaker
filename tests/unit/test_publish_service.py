@@ -1308,3 +1308,79 @@ def test_many_to_one_ten_seeds_partial_success(tmp_path: Path) -> None:
     queue = service.task_queue(task_id)
     assert queue["counts"]["success"] == 8
     assert queue["counts"]["failed"] == 1
+
+
+# ---------------------------------------------------------------------------
+# P2：B 路自制制种控制与确认门禁
+# ---------------------------------------------------------------------------
+
+
+def _create_local_media_task(
+    service: PublishService, tmp_path: Path, site_id: str
+) -> tuple[str, dict[str, Any]]:
+    task_id = service.create_task(
+        CreateTaskInput(
+            type=PublishTaskType.LOCAL_MEDIA_MULTI_SITE,
+            target_site_ids=(site_id,),
+            sources=(
+                SourceInput(
+                    kind=PublishSourceKind.LOCAL_MEDIA,
+                    local_path=str(_movie_dir(tmp_path)),
+                    format="v1",
+                ),
+            ),
+        )
+    )
+    assert asyncio.run(service.process_pending()) >= 1
+    return task_id, service.get_task(task_id)["items"][0]
+
+
+def test_review_blocked_while_torrent_build_not_ready(tmp_path: Path) -> None:
+    service, factory, site_id, _ = _setup(tmp_path)
+    service.update_settings({"seeding": {"auto_seed": False}})
+    task_id, item = _create_local_media_task(service, tmp_path, site_id)
+    with factory() as session:
+        source = session.get(PublishSource, item["source_id"])
+        assert source is not None
+        source.torrent_build_state = "BUILDING"
+        source.torrent_build_progress = {"percent": 42, "eta_seconds": 30}
+        session.commit()
+    with pytest.raises(Exception) as caught:
+        service.review_items(
+            item_ids=[item["id"]], decision=PublishReviewDecision.APPROVE, mode="QUEUE"
+        )
+    assert getattr(caught.value, "code", "") == "PUBLISH_TORRENT_BUILD_NOT_READY"
+    detail = service.get_source_detail(item["source_id"])
+    assert detail["source"]["torrent_build_progress"]["eta_seconds"] == 30
+    assert task_id
+
+
+def test_pause_resume_and_cancel_build(tmp_path: Path) -> None:
+    service, factory, site_id, _ = _setup(tmp_path)
+    service.update_settings({"seeding": {"auto_seed": False}})
+    _task_id, item = _create_local_media_task(service, tmp_path, site_id)
+    source_id = item["source_id"]
+
+    with factory() as session:
+        source = session.get(PublishSource, source_id)
+        assert source is not None
+        source.torrent_build_state = "BUILDING"
+        session.commit()
+    paused = service.pause_build(source_id)
+    assert paused["source"]["torrent_build_state"] == "PAUSED"
+    assert "paused_at" in paused["source"]["torrent_build_progress"]
+
+    resumed = service.resume_build(source_id)
+    assert resumed["source"]["torrent_build_state"] == "QUEUED"
+    assert resumed["source"]["data_state"] == "PENDING"
+    assert resumed["items"][0]["status"] == PublishItemStatus.ANALYZING.value
+
+    with factory() as session:
+        source = session.get(PublishSource, source_id)
+        assert source is not None
+        source.torrent_build_state = "BUILDING"
+        session.commit()
+    canceled = service.cancel_build(source_id)
+    assert canceled["source"]["torrent_build_state"] == "CANCELED"
+    assert canceled["source"]["error_code"] == "PUBLISH_TORRENT_BUILD_CANCELED"
+    assert canceled["items"][0]["status"] == PublishItemStatus.FAILED.value

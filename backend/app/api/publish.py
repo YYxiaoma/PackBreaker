@@ -356,6 +356,33 @@ async def regenerate_screenshots(
     return await _service(request).regenerate_screenshots(source_id, expected_revision=revision)
 
 
+@router.post("/sources/{source_id}/build/pause")
+def pause_build(
+    request: Request,
+    source_id: str,
+    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+) -> dict[str, Any]:
+    return _service(request).pause_build(source_id)
+
+
+@router.post("/sources/{source_id}/build/resume")
+def resume_build(
+    request: Request,
+    source_id: str,
+    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+) -> dict[str, Any]:
+    return _service(request).resume_build(source_id)
+
+
+@router.post("/sources/{source_id}/build/cancel")
+def cancel_build(
+    request: Request,
+    source_id: str,
+    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+) -> dict[str, Any]:
+    return _service(request).cancel_build(source_id)
+
+
 @router.post("/sources/{source_id}/ai-revise")
 async def rerun_ai_revise(
     request: Request,

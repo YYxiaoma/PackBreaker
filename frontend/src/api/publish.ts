@@ -562,6 +562,27 @@ export async function regeneratePublishScreenshots(
   return response.data;
 }
 
+export async function pausePublishBuild(sourceId: string): Promise<PublishSourceDetail> {
+  const response = await apiClient.post<PublishSourceDetail>(
+    `/publish/sources/${encodeURIComponent(sourceId)}/build/pause`,
+  );
+  return response.data;
+}
+
+export async function resumePublishBuild(sourceId: string): Promise<PublishSourceDetail> {
+  const response = await apiClient.post<PublishSourceDetail>(
+    `/publish/sources/${encodeURIComponent(sourceId)}/build/resume`,
+  );
+  return response.data;
+}
+
+export async function cancelPublishBuild(sourceId: string): Promise<PublishSourceDetail> {
+  const response = await apiClient.post<PublishSourceDetail>(
+    `/publish/sources/${encodeURIComponent(sourceId)}/build/cancel`,
+  );
+  return response.data;
+}
+
 export async function rerunPublishAiRevise(sourceId: string): Promise<void> {
   await apiClient.post(`/publish/sources/${encodeURIComponent(sourceId)}/ai-revise`);
 }

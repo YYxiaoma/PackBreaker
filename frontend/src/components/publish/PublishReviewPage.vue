@@ -5,12 +5,15 @@ import { listDownloaders, type Downloader } from '../../api/downloaders';
 import { toApiProblem } from '../../api/client';
 import {
   approvePublishTask,
+  cancelPublishBuild,
   getPublishSource,
   getPublishTask,
+  pausePublishBuild,
   patchPublishDraft,
   refreshPublishMetadata,
   regeneratePublishScreenshots,
   rerunPublishAiRevise,
+  resumePublishBuild,
   revertPublishAiField,
   reviewPublishItem,
   type PublishDraft,
@@ -44,6 +47,7 @@ const confirmSkipDupe = ref(false);
 const confirming = ref(false);
 const refreshingMetadata = ref(false);
 const regeneratingScreenshots = ref(false);
+const buildBusy = ref(false);
 let timer: number | undefined;
 
 const STATUS_LABEL: Record<string, string> = {
@@ -99,6 +103,17 @@ const buildPercent = computed(() => {
     {};
   return Number((progress as Record<string, unknown>).percent ?? 0);
 });
+const buildEta = computed(() => {
+  const progress =
+    detail.value?.source.torrent_build_progress ??
+    currentSource.value?.torrent_build_progress ??
+    {};
+  const seconds = Number((progress as Record<string, unknown>).eta_seconds ?? 0);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return `预计 ${Math.ceil(seconds)} 秒`;
+  return `预计 ${Math.ceil(seconds / 60)} 分钟`;
+});
+
 const selectedSiteItem = computed(() =>
   viewSite.value === 'all'
     ? null
@@ -113,6 +128,7 @@ const draftRevision = computed(() => detail.value?.draft.revision ?? 0);
 const canConfirmCurrent = computed(() => {
   if (!detail.value || !items.value.length) return false;
   if (locked.value) return false;
+  if (!['NOT_REQUIRED', 'READY'].includes(buildState.value)) return false;
   return items.value.some(
     (item) =>
       item.status === 'PENDING_REVIEW' &&
@@ -360,6 +376,41 @@ async function doRegenerateScreenshots(): Promise<void> {
     if (toApiProblem(caught).code === 'PUBLISH_VERSION_CONFLICT') await loadDetail(true);
   } finally {
     regeneratingScreenshots.value = false;
+  }
+}
+
+async function runBuildAction(kind: 'pause' | 'resume' | 'cancel'): Promise<void> {
+  if (!detail.value) return;
+  if (kind === 'cancel') {
+    try {
+      await ElMessageBox.confirm('取消后本次制种不会发布，是否继续？', '取消制种', {
+        type: 'warning',
+        confirmButtonText: '确认取消',
+        cancelButtonText: '返回',
+      });
+    } catch {
+      return;
+    }
+  }
+  buildBusy.value = true;
+  try {
+    const data =
+      kind === 'pause'
+        ? await pausePublishBuild(detail.value.source.id)
+        : kind === 'resume'
+          ? await resumePublishBuild(detail.value.source.id)
+          : await cancelPublishBuild(detail.value.source.id);
+    detail.value = data;
+    setFields(data.draft.fields);
+    dirty.value = false;
+    ElMessage.success(
+      kind === 'pause' ? '已暂停制种' : kind === 'resume' ? '已继续制种' : '已取消制种',
+    );
+    await refreshAll(true);
+  } catch (caught) {
+    ElMessage.error(toApiProblem(caught).message);
+  } finally {
+    buildBusy.value = false;
   }
 }
 
@@ -629,8 +680,46 @@ onUnmounted(() => {
         </div>
         <el-progress :percentage="buildPercent" :stroke-width="6" :show-text="false" />
         <div class="tiny">
-          {{ buildState === 'QUEUED' ? '等待制种队列空闲…' : '后台制种中…' }} ·
-          需要等种子生成完成才能确认发布；现在可以先审核素材与修改信息。
+          {{
+            buildState === 'QUEUED'
+              ? '等待制种队列空闲…'
+              : buildState === 'PAUSED'
+                ? '制种已暂停，确认发布暂不可用。'
+                : buildState === 'CANCELED'
+                  ? '制种已取消，可继续制种或删除任务。'
+                  : '后台制种中…'
+          }}
+          <template v-if="buildEta && buildState === 'BUILDING'"> · {{ buildEta }}</template>
+          · 需要等种子生成完成才能确认发布；现在可以先审核素材与修改信息。
+        </div>
+        <div class="build-actions">
+          <el-button
+            v-if="buildState === 'BUILDING' || buildState === 'QUEUED'"
+            size="small"
+            :loading="buildBusy"
+            :disabled="buildBusy"
+            @click="runBuildAction('pause')"
+            >暂停制种</el-button
+          >
+          <el-button
+            v-if="buildState === 'PAUSED' || buildState === 'CANCELED'"
+            size="small"
+            type="primary"
+            :loading="buildBusy"
+            :disabled="buildBusy"
+            @click="runBuildAction('resume')"
+            >继续制种</el-button
+          >
+          <el-button
+            v-if="buildState === 'BUILDING' || buildState === 'QUEUED' || buildState === 'PAUSED'"
+            size="small"
+            type="danger"
+            plain
+            :loading="buildBusy"
+            :disabled="buildBusy"
+            @click="runBuildAction('cancel')"
+            >取消制种</el-button
+          >
         </div>
       </div>
 
@@ -1507,6 +1596,11 @@ onUnmounted(() => {
 .build-percent {
   color: var(--blue);
   font-weight: 600;
+}
+.build-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 .review-body {
   display: grid;

@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -352,6 +353,12 @@ class _DefaultNexusClient:
         return SubmitOutcome(result.remote_url, result.remote_torrent_id)
 
 
+@dataclass(slots=True)
+class BuildController:
+    pause: threading.Event = field(default_factory=threading.Event)
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+
 class PublishService:
     def __init__(
         self,
@@ -384,6 +391,8 @@ class PublishService:
         self._precheck_transport = precheck_transport
         self._image_host_transport = image_host_transport
         self._progress_seen: dict[str, float] = {}
+        self._progress_started: dict[str, float] = {}
+        self._build_controllers: dict[str, BuildController] = {}
 
     # ------------------------------------------------------------------
     # 路径与基础
@@ -1546,6 +1555,10 @@ class PublishService:
         if done < total and now_ts - last < 1.0:
             return
         self._progress_seen[source_id] = now_ts
+        started = self._progress_started.setdefault(source_id, now_ts)
+        elapsed = max(now_ts - started, 0.001)
+        rate = done / elapsed if done > 0 else 0.0
+        eta_seconds = int((total - done) / rate) if rate > 0 and total > done else 0
         percent = int(done * 100 / total) if total > 0 else 100
         with self._session_factory() as session:
             begin_immediate_write(session)
@@ -1557,10 +1570,13 @@ class PublishService:
                 "bytes_done": done,
                 "total": total,
                 "percent": percent,
+                "eta_seconds": eta_seconds,
                 "updated_at": utc_now().isoformat(),
             }
             source.torrent_build_state = PublishTorrentBuildState.BUILDING.value
             session.commit()
+        if done >= total:
+            self._progress_started.pop(source_id, None)
 
     async def _resolve_source(
         self, snapshot: dict[str, Any], settings: dict[str, Any]
@@ -1623,12 +1639,35 @@ class PublishService:
                 summary = summarize_torrent(torrent_bytes)
                 working = summary.infohash_v1 or summary.infohash_v2
             else:
+                controller = self._build_controllers.setdefault(source_id, BuildController())
+                if controller.cancel.is_set():
+                    raise _PublishStepError(ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED, "制种已取消")
 
                 def progress(done: int, total: int) -> None:
+                    if controller.cancel.is_set():
+                        raise _PublishStepError(
+                            ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED, "制种已取消"
+                        )
+                    if controller.pause.is_set():
+                        with self._session_factory() as pause_session:
+                            begin_immediate_write(pause_session)
+                            paused_source = pause_session.get(PublishSource, source_id)
+                            if paused_source is not None:
+                                paused_source.torrent_build_state = (
+                                    PublishTorrentBuildState.PAUSED.value
+                                )
+                                paused_source.updated_at = utc_now()
+                                pause_session.commit()
+                        controller.pause.wait()
+                        if controller.cancel.is_set():
+                            raise _PublishStepError(
+                                ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED, "制种已取消"
+                            )
                     self._update_progress(source_id, done, total)
 
                 try:
-                    result = build_torrent(
+                    result = await asyncio.to_thread(
+                        build_torrent,
                         root,
                         relatives,
                         fmt=fmt,
@@ -1638,10 +1677,14 @@ class PublishService:
                         piece_length=piece_length,
                         progress=progress,
                     )
+                except _PublishStepError:
+                    raise
                 except (TorrentWriteError, OSError) as exc:
                     raise _PublishStepError(
                         ErrorCode.PUBLISH_MEDIA_ANALYSIS_FAILED, f"制种失败：{exc}"
                     ) from exc
+                finally:
+                    self._build_controllers.pop(source_id, None)
                 artifact_path.write_bytes(result.torrent_bytes)
                 torrent_bytes = result.torrent_bytes
                 manifest = [
@@ -2981,6 +3024,115 @@ class PublishService:
             evidence=evidence,
         )
 
+    def pause_build(self, source_id: str) -> dict[str, Any]:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            source = session.get(PublishSource, source_id)
+            if source is None:
+                session.rollback()
+                raise _app_error(ErrorCode.PUBLISH_SOURCE_NOT_FOUND, "来源不存在", 404)
+            if source.torrent_build_state not in {
+                PublishTorrentBuildState.QUEUED.value,
+                PublishTorrentBuildState.BUILDING.value,
+            }:
+                session.rollback()
+                raise _app_error(
+                    ErrorCode.PUBLISH_INVALID_STATE_TRANSITION,
+                    "只有制种中或排队的来源可以暂停",
+                    409,
+                )
+            source.torrent_build_state = PublishTorrentBuildState.PAUSED.value
+            progress = dict(source.torrent_build_progress or {})
+            progress["paused_at"] = now.isoformat()
+            source.torrent_build_progress = progress
+            source.updated_at = now
+            session.commit()
+        controller = self._build_controllers.get(source_id)
+        if controller is not None:
+            controller.pause.set()
+        return self.get_source_detail(source_id)
+
+    def resume_build(self, source_id: str) -> dict[str, Any]:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            source = session.get(PublishSource, source_id)
+            if source is None:
+                session.rollback()
+                raise _app_error(ErrorCode.PUBLISH_SOURCE_NOT_FOUND, "来源不存在", 404)
+            if source.torrent_build_state not in {
+                PublishTorrentBuildState.PAUSED.value,
+                PublishTorrentBuildState.CANCELED.value,
+            }:
+                session.rollback()
+                raise _app_error(
+                    ErrorCode.PUBLISH_INVALID_STATE_TRANSITION,
+                    "只有已暂停或已取消的来源可以继续制种",
+                    409,
+                )
+            controller = self._build_controllers.get(source_id)
+            self._progress_started.pop(source_id, None)
+            if controller is not None:
+                controller.pause.clear()
+                controller.cancel.clear()
+                source.torrent_build_state = PublishTorrentBuildState.BUILDING.value
+            else:
+                # 进程重启后没有在途控制器：重新排队执行，保留已落库的草稿与素材。
+                source.torrent_build_state = PublishTorrentBuildState.QUEUED.value
+                source.data_state = PublishSourceDataState.PENDING.value
+                source.error_code = None
+                source.error_detail = None
+                source.torrent_build_progress = {"requeued_at": now.isoformat()}
+                for item in session.scalars(
+                    select(PublishItem).where(PublishItem.source_id == source_id)
+                ):
+                    item.status = PublishItemStatus.ANALYZING.value
+                    item.reason_code = None
+                    item.error_message = None
+                    item.updated_at = now
+            source.updated_at = now
+            session.commit()
+        return self.get_source_detail(source_id)
+
+    def cancel_build(self, source_id: str) -> dict[str, Any]:
+        now = utc_now()
+        with self._session_factory() as session:
+            begin_immediate_write(session)
+            source = session.get(PublishSource, source_id)
+            if source is None:
+                session.rollback()
+                raise _app_error(ErrorCode.PUBLISH_SOURCE_NOT_FOUND, "来源不存在", 404)
+            if source.torrent_build_state not in {
+                PublishTorrentBuildState.QUEUED.value,
+                PublishTorrentBuildState.BUILDING.value,
+                PublishTorrentBuildState.PAUSED.value,
+            }:
+                session.rollback()
+                raise _app_error(
+                    ErrorCode.PUBLISH_INVALID_STATE_TRANSITION,
+                    "只有未完成制种的来源可以取消",
+                    409,
+                )
+            source.torrent_build_state = PublishTorrentBuildState.CANCELED.value
+            source.data_state = PublishSourceDataState.NEEDS_FIX.value
+            source.error_code = ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED.value
+            source.error_detail = "制种已取消"
+            source.updated_at = now
+            for item in session.scalars(
+                select(PublishItem).where(PublishItem.source_id == source_id)
+            ):
+                item.status = PublishItemStatus.FAILED.value
+                item.reason_code = ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED.value
+                item.error_message = "制种已取消"
+                item.updated_at = now
+            session.commit()
+        controller = self._build_controllers.get(source_id)
+        if controller is not None:
+            controller.cancel.set()
+            controller.pause.clear()
+        return self.get_source_detail(source_id)
+
     async def regenerate_screenshots(
         self, source_id: str, *, expected_revision: int | None = None
     ) -> dict[str, Any]:
@@ -3333,6 +3485,15 @@ class PublishService:
                 draft = session.get(PublishDraft, item.source_id)
                 if source is None or draft is None:
                     raise _app_error(ErrorCode.PUBLISH_SOURCE_NOT_FOUND, "来源或草稿不存在", 404)
+                if source.torrent_build_state not in {
+                    PublishTorrentBuildState.NOT_REQUIRED.value,
+                    PublishTorrentBuildState.READY.value,
+                }:
+                    raise _app_error(
+                        ErrorCode.PUBLISH_TORRENT_BUILD_NOT_READY,
+                        "种子仍在制种中或已暂停/取消，不能确认发布",
+                        409,
+                    )
                 try:
                     if decision is PublishReviewDecision.REJECT:
                         ensure_item_transition(item.status, PublishItemStatus.REJECTED.value)
