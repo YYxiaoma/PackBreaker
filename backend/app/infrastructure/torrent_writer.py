@@ -10,6 +10,7 @@ import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 BLOCK_SIZE = 16384
 _KIB = 1024
@@ -261,6 +262,85 @@ class TorrentBuildResult:
 
 
 ProgressCallback = Callable[[int, int], None]
+CheckpointCallback = Callable[[dict[str, Any]], None]
+
+
+def _checkpoint_bytes(value: bytes) -> str:
+    return f"b:{value.hex()}"
+
+
+def _checkpoint_encode(value: object) -> object:
+    if isinstance(value, bytes):
+        return {"__bytes__": value.hex()}
+    if isinstance(value, dict):
+        return {
+            (_checkpoint_bytes(key) if isinstance(key, bytes) else str(key)): _checkpoint_encode(
+                item
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list | tuple):
+        return [_checkpoint_encode(item) for item in value]
+    return value
+
+
+def _checkpoint_decode(value: object) -> object:
+    if isinstance(value, dict):
+        if set(value) == {"__bytes__"} and isinstance(value["__bytes__"], str):
+            return bytes.fromhex(value["__bytes__"])
+        decoded: dict[object, object] = {}
+        for key, item in value.items():
+            name = str(key)
+            real_key = bytes.fromhex(name[2:]) if name.startswith("b:") else name
+            decoded[real_key] = _checkpoint_decode(item)
+        return decoded
+    if isinstance(value, list):
+        return [_checkpoint_decode(item) for item in value]
+    return value
+
+
+def _checkpoint_v1_files(files: list[dict[bytes, object]]) -> list[dict[str, object]]:
+    encoded: list[dict[str, object]] = []
+    for entry in files:
+        length = entry.get(b"length")
+        raw_path = entry.get(b"path")
+        attr = entry.get(b"attr")
+        encoded.append(
+            {
+                "length": int(length) if isinstance(length, int) else 0,
+                "path": [
+                    part.decode("utf-8", errors="replace")
+                    for part in raw_path
+                    if isinstance(part, bytes)
+                ]
+                if isinstance(raw_path, list)
+                else [],
+                "attr": attr.decode("ascii") if isinstance(attr, bytes) else "",
+            }
+        )
+    return encoded
+
+
+def _restore_v1_files(encoded: object) -> list[dict[bytes, object]]:
+    if not isinstance(encoded, list):
+        return []
+    restored: list[dict[bytes, object]] = []
+    for entry in encoded:
+        if not isinstance(entry, dict):
+            continue
+        length = entry.get("length")
+        path = entry.get("path")
+        attr = entry.get("attr")
+        restored.append(
+            {
+                b"length": int(length) if isinstance(length, int) else 0,
+                b"path": [str(part).encode("utf-8") for part in path]
+                if isinstance(path, list)
+                else [],
+                **({b"attr": b"p"} if attr == "p" else {}),
+            }
+        )
+    return restored
 
 
 def build_torrent(
@@ -273,6 +353,8 @@ def build_torrent(
     piece_length: int | None = None,
     private: bool = True,
     progress: ProgressCallback | None = None,
+    checkpoint: dict[str, Any] | None = None,
+    checkpoint_callback: CheckpointCallback | None = None,
 ) -> TorrentBuildResult:
     """按目录/文件清单生成 v1、v2 或 hybrid 种子。"""
     normalized_format = fmt.strip().lower()
@@ -303,6 +385,15 @@ def build_torrent(
     want_v1 = normalized_format in {"v1", "hybrid"}
     want_v2 = normalized_format in {"v2", "hybrid"}
     blocks_per_piece = piece_len // BLOCK_SIZE
+    signature = {
+        "root": str(root),
+        "files": [relative for relative, _, _ in entries],
+        "sizes": [size for _, _, size in entries],
+        "fmt": normalized_format,
+        "piece_length": piece_len,
+        "source": source,
+        "private": private,
+    }
 
     v1_buffer = bytearray()
     v1_pieces: list[bytes] = []
@@ -310,6 +401,60 @@ def build_torrent(
     v2_tree: dict[bytes, object] = {}
     piece_layers: dict[bytes, bytes] = {}
     single_file_root: bytes | None = None
+    completed_files = 0
+    processed = 0
+    if isinstance(checkpoint, dict) and checkpoint.get("signature") == signature:
+        state = checkpoint.get("state")
+        if isinstance(state, dict):
+            completed_files = max(0, int(state.get("completed_files", 0)))
+            completed_files = min(completed_files, len(entries))
+            processed = sum(size for _, _, size in entries[:completed_files])
+            raw_pieces = state.get("v1_pieces")
+            if isinstance(raw_pieces, list):
+                v1_pieces = [bytes.fromhex(str(item)) for item in raw_pieces]
+            raw_buffer = state.get("v1_buffer")
+            if isinstance(raw_buffer, str):
+                v1_buffer = bytearray(bytes.fromhex(raw_buffer))
+            v1_files = _restore_v1_files(state.get("v1_files"))
+            raw_tree = state.get("v2_tree")
+            if isinstance(raw_tree, dict):
+                decoded_tree = _checkpoint_decode(raw_tree)
+                if isinstance(decoded_tree, dict):
+                    v2_tree = decoded_tree
+            raw_layers = state.get("piece_layers")
+            if isinstance(raw_layers, dict):
+                for raw_root, raw_layer in raw_layers.items():
+                    if isinstance(raw_root, str) and isinstance(raw_layer, str):
+                        piece_layers[
+                            bytes.fromhex(raw_root[2:] if raw_root.startswith("b:") else raw_root)
+                        ] = bytes.fromhex(raw_layer)
+            raw_single = state.get("single_file_root")
+            if isinstance(raw_single, str):
+                single_file_root = bytes.fromhex(
+                    raw_single[2:] if raw_single.startswith("b:") else raw_single
+                )
+
+    def write_checkpoint() -> None:
+        if checkpoint_callback is None:
+            return
+        checkpoint_callback(
+            {
+                "signature": signature,
+                "state": {
+                    "completed_files": completed_files,
+                    "v1_pieces": [item.hex() for item in v1_pieces],
+                    "v1_buffer": bytes(v1_buffer).hex(),
+                    "v1_files": _checkpoint_v1_files(v1_files),
+                    "v2_tree": _checkpoint_encode(v2_tree),
+                    "piece_layers": {
+                        _checkpoint_bytes(root): layer.hex() for root, layer in piece_layers.items()
+                    },
+                    "single_file_root": _checkpoint_bytes(single_file_root)
+                    if single_file_root is not None
+                    else None,
+                },
+            }
+        )
 
     def flush_v1(force: bool = False) -> None:
         while len(v1_buffer) >= piece_len or (force and v1_buffer):
@@ -321,8 +466,8 @@ def build_torrent(
         v1_buffer.extend(chunk)
         flush_v1()
 
-    processed = 0
-    for file_index, (relative, path, size) in enumerate(entries):
+    for file_index in range(completed_files, len(entries)):
+        relative, path, size = entries[file_index]
         parts = relative.split("/")
         file_blocks: list[bytes] = []
         piece_blocks: list[bytes] = []
@@ -353,6 +498,7 @@ def build_torrent(
                     progress(processed, total_real)
         if bytes_written != size:
             raise TorrentWriteError(f"文件大小与扫描时不一致：{relative}")
+        completed_files = file_index + 1
         if want_v2:
             if piece_blocks:
                 layer_hashes.extend(_merkle_root(piece_blocks))
@@ -399,6 +545,7 @@ def build_torrent(
                     if want_v1:
                         v1_buffer.extend(b"\x00" * pad_length)
                         flush_v1()
+        write_checkpoint()
 
     if want_v1:
         flush_v1(force=True)

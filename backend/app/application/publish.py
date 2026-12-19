@@ -1514,6 +1514,9 @@ class PublishService:
             source.torrent_artifact_path = self._rel(
                 self._source_dir(source.task_id, source_id) / "source.torrent"
             )
+            source.torrent_build_checkpoint_path = self._rel(
+                self._source_dir(source.task_id, source_id) / "build-checkpoint.json"
+            )
             source.name = (source.name or source_name)[:1000]
             source.updated_at = utc_now()
             existing = session.get(PublishDraft, source_id)
@@ -1642,6 +1645,23 @@ class PublishService:
                 controller = self._build_controllers.setdefault(source_id, BuildController())
                 if controller.cancel.is_set():
                     raise _PublishStepError(ErrorCode.PUBLISH_TORRENT_BUILD_CANCELED, "制种已取消")
+                checkpoint_path = source_dir / "build-checkpoint.json"
+                checkpoint: dict[str, Any] | None = None
+                if checkpoint_path.is_file():
+                    try:
+                        loaded = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            checkpoint = loaded
+                    except (OSError, ValueError):
+                        checkpoint = None
+
+                def save_checkpoint(state: dict[str, Any]) -> None:
+                    temp_path = checkpoint_path.with_suffix(".json.tmp")
+                    temp_path.write_text(
+                        json.dumps(state, ensure_ascii=False, separators=(",", ":")),
+                        encoding="utf-8",
+                    )
+                    temp_path.replace(checkpoint_path)
 
                 def progress(done: int, total: int) -> None:
                     if controller.cancel.is_set():
@@ -1676,6 +1696,8 @@ class PublishService:
                         else None,
                         piece_length=piece_length,
                         progress=progress,
+                        checkpoint=checkpoint,
+                        checkpoint_callback=save_checkpoint,
                     )
                 except _PublishStepError:
                     raise
@@ -1685,6 +1707,7 @@ class PublishService:
                     ) from exc
                 finally:
                     self._build_controllers.pop(source_id, None)
+                checkpoint_path.unlink(missing_ok=True)
                 artifact_path.write_bytes(result.torrent_bytes)
                 torrent_bytes = result.torrent_bytes
                 manifest = [

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 from pathlib import Path
 
@@ -133,3 +134,37 @@ def test_item_transitions_and_lock() -> None:
     assert (
         aggregate_task_status([PublishItemStatus.PUBLISHING.value]) is PublishTaskStatus.PUBLISHING
     )
+
+
+def test_hybrid_checkpoint_resume_matches_full_build(tmp_path: Path) -> None:
+    root = tmp_path / "checkpoint-media"
+    root.mkdir()
+    (root / "a.bin").write_bytes(b"a" * 50000)
+    (root / "b.bin").write_bytes(b"b" * 70000)
+    files = ["a.bin", "b.bin"]
+
+    full = build_torrent(root, files, fmt="hybrid", private=True)
+    states: list[dict[str, object]] = []
+
+    class StopBuild(Exception):
+        pass
+
+    def progress(done: int, total: int) -> None:
+        del total
+        if done > 50000 and states:
+            raise StopBuild
+
+    with contextlib.suppress(StopBuild):
+        build_torrent(
+            root,
+            files,
+            fmt="hybrid",
+            private=True,
+            progress=progress,
+            checkpoint_callback=states.append,
+        )
+    assert states
+    resumed = build_torrent(root, files, fmt="hybrid", private=True, checkpoint=states[-1])
+    assert resumed.infohash_v1 == full.infohash_v1
+    assert resumed.infohash_v2 == full.infohash_v2
+    assert resumed.torrent_bytes == full.torrent_bytes
