@@ -17,7 +17,7 @@ import shutil
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -57,6 +57,7 @@ from backend.app.infrastructure.adapters.downloaders import (
     QbittorrentAddRequest,
     TransmissionAddRequest,
 )
+from backend.app.infrastructure.adapters.publish_custom import CustomPublishClient
 from backend.app.infrastructure.adapters.publish_nexusphp import (
     NexusPhpPublishClient,
     NexusPhpUploadDraft,
@@ -357,6 +358,32 @@ class _DefaultNexusClient:
 class BuildController:
     pause: threading.Event = field(default_factory=threading.Event)
     cancel: threading.Event = field(default_factory=threading.Event)
+
+
+class _CustomSiteClient:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        cookie: str,
+        timeout: float,
+        spec: PublishSiteSpec,
+        form_fields: dict[str, str] | None,
+        transport: httpx2.AsyncBaseTransport | None,
+    ) -> None:
+        self._client = CustomPublishClient(
+            platform=spec.platform,
+            base_url=base_url,
+            cookie=cookie,
+            timeout_seconds=timeout,
+            config=asdict(spec.config) if spec.config is not None else None,
+            form_fields=form_fields or {},
+            transport=transport,
+        )
+
+    async def submit_upload(self, **kwargs: Any) -> SubmitOutcome:
+        result = await self._client.submit_upload(**kwargs)
+        return SubmitOutcome(result.remote_url, result.remote_torrent_id)
 
 
 class PublishService:
@@ -4086,10 +4113,10 @@ class PublishService:
         )
         try:
             factory = self._publisher_factory
-            client: PublishClient = (
-                factory(base_url=site_base_url, cookie=cookie, timeout=20.0)
-                if factory is not None
-                else _DefaultNexusClient(
+            if factory is not None:
+                client: PublishClient = factory(base_url=site_base_url, cookie=cookie, timeout=20.0)
+            elif spec.platform == "nexusphp":
+                client = _DefaultNexusClient(
                     base_url=site_base_url,
                     cookie=cookie,
                     timeout=20.0,
@@ -4097,7 +4124,15 @@ class PublishService:
                     form_fields=form_fields,
                     transport=self._publisher_transport,
                 )
-            )
+            else:
+                client = _CustomSiteClient(
+                    base_url=site_base_url,
+                    cookie=cookie,
+                    timeout=20.0,
+                    spec=spec,
+                    form_fields=form_fields,
+                    transport=self._publisher_transport,
+                )
             outcome = await client.submit_upload(
                 title=title_value,
                 subtitle=subtitle_value,

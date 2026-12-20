@@ -25,15 +25,7 @@ from backend.app.infrastructure.publish_sites import (
     spec_for_code,
 )
 
-NOT_READY_CODES = {
-    "MTEAM",
-    "ROUSI_PRO",
-    "HXPT",
-    "COLAPT",
-    "YEMAPT",
-    "ZHUQUE",
-    "TJUPT",
-}
+NOT_READY_CODES: set[str] = set()
 
 
 def _draft(**overrides: Any) -> dict[str, Any]:
@@ -69,11 +61,17 @@ def test_catalog_loads_all_ptnexus_site_configs() -> None:
     not_ready = {spec.code for spec in specs if not spec.adapter_ready}
     assert not_ready == NOT_READY_CODES
     configured_ready = [spec for spec in specs if spec.config_code and spec.adapter_ready]
-    assert len(configured_ready) == 72
+    assert len(configured_ready) == 79
     for spec in configured_ready:
         config = spec.config
         assert config is not None
-        assert config.form_fields or config.mappings or config.source_parsers
+        assert config.code
+        assert (
+            config.form_fields
+            or config.mappings
+            or config.source_parsers
+            or spec.platform != "nexusphp"
+        )
     # 新补入的站点具备唯一展示名与档案
     assert spec_for_code("TTG") is not None
     assert spec_for_code("ZHUQUE") is not None
@@ -450,7 +448,10 @@ def test_parse_upload_page_records_all_select_option_values() -> None:
     assert form.select_values["type"] == ("", "401")
 
 
-@pytest.mark.parametrize("code", ["AUDIENCES", "TTG", "SPRING_SUNDAY", "OURBITS"])
+@pytest.mark.parametrize(
+    "code",
+    sorted(spec.code for spec in list_catalog() if spec.config_code and spec.adapter_ready),
+)
 def test_configured_sites_build_without_error_for_basic_drafts(code: str) -> None:
     spec = spec_for_code(code)
     assert spec is not None and spec.config is not None

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from typing import Any
+
+import httpx2
+import pytest
+
+from backend.app.infrastructure.adapters.publish_custom import CustomPublishClient
+from backend.app.infrastructure.publish_sites import spec_for_code
+
+
+def _client(
+    code: str,
+    handler: Any,
+    *,
+    cookie: str = "api_key=secret",
+    form_fields: dict[str, str] | None = None,
+) -> CustomPublishClient:
+    spec = spec_for_code(code)
+    assert spec is not None
+    return CustomPublishClient(
+        platform=spec.platform,
+        base_url=spec.base_url,
+        cookie=cookie,
+        config=asdict(spec.config) if spec.config is not None else None,
+        form_fields=form_fields or {"name": "标题", "descr": "正文"},
+        transport=httpx2.MockTransport(handler),
+    )
+
+
+def _kwargs() -> dict[str, Any]:
+    return {
+        "title": "标题",
+        "subtitle": "副标题",
+        "description": "正文",
+        "category": "movie",
+        "resolution": "2160p",
+        "medium": "Remux",
+        "torrent_bytes": b"d8:announcee",
+        "torrent_filename": "movie.torrent",
+    }
+
+
+@pytest.mark.asyncio
+async def test_mteam_multipart_upload() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"data": {"id": 101}})
+
+    result = await _client("MTEAM", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "101"
+    assert seen[0].url.path == "/api/torrent/createOredit"
+    assert seen[0].headers["X-API-Key"] == "secret"
+    assert b'name="torrent"' in seen[0].content
+
+
+@pytest.mark.asyncio
+async def test_rousi_session_and_upload() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if request.url.path == "/api/v1/session":
+            return httpx2.Response(200, json={"csrf_token": "csrf-1"})
+        return httpx2.Response(201, json={"id": 202})
+
+    result = await _client("ROUSI_PRO", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "202"
+    assert [request.url.path for request in seen] == ["/api/v1/session", "/api/v1/torrents"]
+    assert seen[1].headers["X-CSRF-Token"] == "csrf-1"
+    assert b'name="torrent"' in seen[1].content
+
+
+@pytest.mark.asyncio
+async def test_hxpt_uses_cookie_csrf_and_upload_path() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"code": 0, "data": {"id": 303}})
+
+    result = await _client("HXPT", handler, cookie="session=abc; flux_csrf=csrf-2").submit_upload(
+        **_kwargs()
+    )
+    assert result.remote_torrent_id == "303"
+    assert seen[0].url.path == "/api/v1/torrents"
+    assert seen[0].headers["x-csrf-token"] == "csrf-2"
+    assert b'name="file"' in seen[0].content
+
+
+@pytest.mark.asyncio
+async def test_colapt_upload_raw_torrent_then_submit() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if request.url.path == "/api/v1/automation/torrents":
+            return httpx2.Response(201, json={"id": 404, "revision": 3})
+        return httpx2.Response(200, json={"id": 404, "detail_url": "https://colapt/t/404"})
+
+    result = await _client("COLAPT", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "404"
+    assert result.remote_url == "https://colapt/t/404"
+    assert seen[0].headers["Content-Type"] == "application/x-bittorrent"
+    assert seen[1].headers["Idempotency-Key"]
+    payload = json.loads(seen[1].content)
+    assert payload["expected_revision"] == 3
+    assert payload["name"] == "标题"
+
+
+@pytest.mark.asyncio
+async def test_yemapt_multipart_upload() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"success": True, "data": {"id": 505}})
+
+    result = await _client("YEMAPT", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "505"
+    assert seen[0].url.path == "/api/torrent/addTorrent"
+    assert b'name="torrent"' in seen[0].content
+
+
+@pytest.mark.asyncio
+async def test_zhuque_upload_with_security_key() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if request.url.path == "/api/user/getSecurityInfo":
+            return httpx2.Response(200, json={"torrent_key": "zk-1"})
+        return httpx2.Response(200, json={"id": 606, "detail_url": "/torrent/606"})
+
+    result = await _client("ZHUQUE", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "606"
+    assert result.remote_url is not None
+    assert result.remote_url.endswith("/torrent/606")
+    assert seen[-1].url.path == "/api/torrent/upload"
+    assert seen[-1].headers["X-Torrent-Key"] == "zk-1"
+
+
+@pytest.mark.asyncio
+async def test_tjupt_custom_upload_form() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, text='<a href="details.php?id=707">ok</a>')
+
+    result = await _client("TJUPT", handler).submit_upload(**_kwargs())
+    assert result.remote_torrent_id == "707"
+    assert seen[0].url.path == "/takeupload.php"
+    assert b'name="file"' in seen[0].content
+
+
+def test_custom_sites_are_ready() -> None:
+    for code in ("MTEAM", "ROUSI_PRO", "HXPT", "COLAPT", "YEMAPT", "ZHUQUE", "TJUPT"):
+        spec = spec_for_code(code)
+        assert spec is not None
+        assert spec.adapter_ready is True
+        assert spec.platform != "nexusphp"

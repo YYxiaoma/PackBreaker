@@ -114,6 +114,18 @@ _NON_NEXUSPHP_PLATFORMS: dict[str, str] = {
     "TJUPT": "tjupt_custom",
 }
 
+_CUSTOM_PLATFORMS = frozenset(
+    {
+        "mteam_api",
+        "peergo",
+        "hxpt_api",
+        "colapt_api",
+        "yemapt_api",
+        "zhuque_api",
+        "tjupt_custom",
+    }
+)
+
 # 站点内置 `info_source_tag`（独立 infohash 隔离）；其余站点保持与源站同 infohash。
 _INFO_SOURCE_TAGS: dict[str, str] = {
     "ROUSI_PRO": "ROUSI",
@@ -349,7 +361,7 @@ def spec_for_kind(kind: SiteKind) -> PublishSiteSpec:
         display_name=profile.display_name,
         base_url=profile.base_url,
         platform=platform,
-        adapter_ready=platform == "nexusphp",
+        adapter_ready=platform in _CUSTOM_PLATFORMS or platform == "nexusphp",
         info_source_tag=info_tag,
         config_code=config_code,
         description_format="bbcode",
