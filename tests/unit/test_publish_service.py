@@ -116,6 +116,7 @@ def _setup(
     image_host_transport: httpx2.AsyncBaseTransport | None = None,
     precheck_transport: httpx2.AsyncBaseTransport | None = None,
     publisher_factory: Any | None = None,
+    publisher_transport: httpx2.AsyncBaseTransport | None = None,
     analyzer_holder: dict[str, bool] | None = None,
 ) -> tuple[PublishService, sessionmaker[Session], str, list[dict[str, Any]]]:
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}", future=True)
@@ -213,10 +214,15 @@ def _setup(
         data_root=tmp_path / "data",
         media_analyzer=analyzer,
         publisher_factory=publisher_factory
-        or (lambda *, base_url, cookie, timeout: FakeClient(calls)),
+        or (
+            None
+            if publisher_transport is not None
+            else lambda *, base_url, cookie, timeout: FakeClient(calls)
+        ),
         ai_reviewer=cast(Any, reviewer) if ai else None,
         metadata_fetcher=metadata_fetcher or default_metadata_stub,
         precheck_transport=precheck_transport or httpx2.MockTransport(_precheck_handler),
+        publisher_transport=publisher_transport,
         image_host_transport=image_host_transport,
     )
     service.update_settings({"image_host": {"provider": image_host_provider}})
@@ -1384,3 +1390,71 @@ def test_pause_resume_and_cancel_build(tmp_path: Path) -> None:
     assert canceled["source"]["torrent_build_state"] == "CANCELED"
     assert canceled["source"]["error_code"] == "PUBLISH_TORRENT_BUILD_CANCELED"
     assert canceled["items"][0]["status"] == PublishItemStatus.FAILED.value
+
+
+def test_custom_site_dispatch_uses_dedicated_adapter(tmp_path: Path) -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if request.url.path == "/api/torrent/createOredit":
+            return httpx2.Response(200, json={"data": {"id": 777}})
+        return httpx2.Response(404, text="not found")
+
+    service, factory, _site_id, _calls = _setup(
+        tmp_path, publisher_transport=httpx2.MockTransport(handler)
+    )
+    service.update_settings({"seeding": {"auto_seed": False}})
+    mteam_site_id = new_uuid()
+    now = utc_now()
+    with factory() as session:
+        session.add(
+            Site(
+                id=mteam_site_id,
+                name="M-Team",
+                type="MTEAM",
+                base_url="https://mteam.example",
+                credential_kind="COOKIE",
+                secret_id="secret-1",
+                capabilities={},
+                connection_status="OK",
+                enabled=True,
+                version=1,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            SitePublishSetting(
+                site_id=mteam_site_id,
+                site_code="MTEAM",
+                profile_name="M-Team",
+                enabled=True,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    task_id = service.create_task(
+        CreateTaskInput(
+            type=PublishTaskType.LOCAL_MEDIA_MULTI_SITE,
+            target_site_ids=(mteam_site_id,),
+            sources=(
+                SourceInput(
+                    kind=PublishSourceKind.LOCAL_MEDIA,
+                    local_path=str(_movie_dir(tmp_path)),
+                    format="v1",
+                ),
+            ),
+        )
+    )
+    assert asyncio.run(service.process_pending()) >= 1
+    item = service.get_task(task_id)["items"][0]
+    service.review_items(
+        item_ids=[item["id"]], decision=PublishReviewDecision.APPROVE, mode="QUEUE"
+    )
+    assert asyncio.run(service.process_pending()) >= 1
+    refreshed = service.get_task(task_id)["items"][0]
+    assert refreshed["status"] == PublishItemStatus.SUBMITTED.value
+    detail = service.get_source_detail(item["source_id"])
+    assert detail["items"][0]["remote_torrent_id"] == "777"
+    assert any(request.url.path == "/api/torrent/createOredit" for request in seen)

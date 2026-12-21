@@ -8,6 +8,7 @@ import httpx2
 import pytest
 
 from backend.app.infrastructure.adapters.publish_custom import CustomPublishClient
+from backend.app.infrastructure.adapters.publish_nexusphp import PublishSiteError
 from backend.app.infrastructure.publish_sites import spec_for_code
 
 
@@ -28,6 +29,19 @@ def _client(
         form_fields=form_fields or {"name": "标题", "descr": "正文"},
         transport=httpx2.MockTransport(handler),
     )
+
+
+SEVEN_CODES = ("MTEAM", "ROUSI_PRO", "HXPT", "COLAPT", "YEMAPT", "ZHUQUE", "TJUPT")
+
+_FINAL_PATHS = {
+    "MTEAM": "/api/torrent/createOredit",
+    "ROUSI_PRO": "/api/v1/torrents",
+    "HXPT": "/api/v1/torrents",
+    "COLAPT": "/api/v1/automation/torrents/123/submit",
+    "YEMAPT": "/api/torrent/addTorrent",
+    "ZHUQUE": "/api/torrent/upload",
+    "TJUPT": "/takeupload.php",
+}
 
 
 def _kwargs() -> dict[str, Any]:
@@ -164,3 +178,51 @@ def test_custom_sites_are_ready() -> None:
         assert spec is not None
         assert spec.adapter_ready is True
         assert spec.platform != "nexusphp"
+
+
+@pytest.mark.parametrize("code", SEVEN_CODES)
+@pytest.mark.parametrize(
+    ("case", "expected_code", "unknown_result"),
+    [
+        ("duplicate", "PUBLISH_SITE_DUPLICATE", False),
+        ("auth", "PUBLISH_SITE_AUTH_EXPIRED", False),
+        ("captcha", "PUBLISH_SITE_CAPTCHA_REQUIRED", False),
+        ("rejected", "PUBLISH_SITE_REJECTED", False),
+        ("unknown", "PUBLISH_SITE_UNKNOWN_RESULT", True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_custom_site_error_mapping(
+    code: str, case: str, expected_code: str, unknown_result: bool
+) -> None:
+    def error_response() -> httpx2.Response:
+        if case == "duplicate":
+            return httpx2.Response(200, text="duplicate torrent")
+        if case == "auth":
+            return httpx2.Response(401, text="unauthorized")
+        if case == "captcha":
+            return httpx2.Response(200, text="captcha required")
+        if case == "rejected":
+            return httpx2.Response(400, text="invalid category")
+        return httpx2.Response(503, text="gateway timeout")
+
+    final_path = _FINAL_PATHS[code]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path == "/api/v1/session":
+            return httpx2.Response(200, json={"csrf_token": "csrf"})
+        if path == "/torrent/upload":
+            return httpx2.Response(200, text="<html>upload</html>")
+        if path == "/api/user/getSecurityInfo":
+            return httpx2.Response(200, json={"torrent_key": "key"})
+        if code == "COLAPT" and path == "/api/v1/automation/torrents":
+            return httpx2.Response(201, json={"id": 123, "revision": 1})
+        if path == final_path:
+            return error_response()
+        return httpx2.Response(200, json={"id": 999})
+
+    with pytest.raises(PublishSiteError) as caught:
+        await _client(code, handler).submit_upload(**_kwargs())
+    assert caught.value.code == expected_code
+    assert caught.value.unknown_result is unknown_result
