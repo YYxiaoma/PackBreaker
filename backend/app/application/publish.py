@@ -17,7 +17,7 @@ import shutil
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -376,7 +376,7 @@ class _CustomSiteClient:
             base_url=base_url,
             cookie=cookie,
             timeout_seconds=timeout,
-            config=asdict(spec.config) if spec.config is not None else None,
+            config=spec.config.raw if spec.config is not None else None,
             form_fields=form_fields or {},
             transport=transport,
         )
@@ -2953,6 +2953,14 @@ class PublishService:
                 code="ADMISSION_CREDENTIAL_MISSING",
                 message="站点凭证缺失，无法打开发种页，请先在站点配置中补齐凭证",
                 evidence={},
+            )
+        if spec.platform != "nexusphp":
+            return PrecheckOutcome(
+                kind=PublishPrecheckKind.ADMISSION.value,
+                status=PublishPrecheckStatus.PASS.value,
+                code="ADMISSION_SKIPPED_CUSTOM",
+                message="专用 API 站点准入在提交阶段校验，跳过 NexusPHP 上传页探测",
+                evidence={"platform": spec.platform},
             )
         client = NexusPhpPublishClient(
             base_url=str(target.get("base_url") or ""),

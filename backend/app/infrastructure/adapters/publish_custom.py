@@ -102,9 +102,16 @@ class CustomPublishClient:
         }
         if referer:
             headers["Referer"] = referer
+        header = str(self._config.get("api_key_header") or "X-API-Key")
+        if self._platform in {"mteam_api", "colapt_api"}:
+            headers[header] = (
+                _cookie_value(self._cookie, "api_key")
+                or _cookie_value(self._cookie, "apikey")
+                or self._cookie.strip()
+            )
+            return headers
         api_key = _cookie_value(self._cookie, "api_key") or _cookie_value(self._cookie, "apikey")
         if api_key:
-            header = str(self._config.get("api_key_header") or "X-API-Key")
             headers[header] = api_key
         return headers
 
@@ -123,6 +130,104 @@ class CustomPublishClient:
                 fields[key] = value
         return {key: str(value) for key, value in fields.items() if str(value).strip()}
 
+    @staticmethod
+    def _mapping_key(prefix: str, value: str) -> str:
+        text = value.strip().lower().replace(" ", "")
+        if not text:
+            return ""
+        if text.startswith(prefix + "."):
+            return text
+        if prefix == "resolution" and text.startswith("r") and text[1:].isdigit():
+            return f"resolution.{text}"
+        return f"{prefix}.{text}"
+
+    def _pick(self, section: str, value: str, default: str = "") -> str:
+        mapping = self._config.get(section)
+        if not isinstance(mapping, Mapping):
+            return default
+        key = self._mapping_key(section if section != "video_codec" else "video", value)
+        if key and key in mapping:
+            return str(mapping[key])
+        raw = value.strip().lower().replace(" ", "")
+        if raw and raw in mapping:
+            return str(mapping[raw])
+        return default
+
+    def _defaults(self) -> Mapping[str, Any]:
+        value = self._config.get("defaults")
+        return value if isinstance(value, Mapping) else {}
+
+    def _anonymous(self) -> str:
+        value = str(self._form_fields.get("uplver") or "").strip().lower()
+        return "true" if value in {"1", "true", "yes", "y", "on"} else "false"
+
+    @staticmethod
+    def _external_id(value: str, prefix: str) -> str:
+        match = re.search(r"(?:tt|/subject/|/movie/)(\d+)", value)
+        if match:
+            return match.group(1)
+        digits = re.fullmatch(r"\d+", value.strip())
+        return digits.group(0) if digits else ""
+
+    def _mteam_fields(self, **kwargs: Any) -> dict[str, str]:
+        defaults = self._defaults()
+        category = self._pick(
+            "category", str(kwargs.get("category") or ""), str(defaults.get("category") or "")
+        )
+        source = self._pick(
+            "source", str(kwargs.get("medium") or ""), str(defaults.get("source") or "")
+        )
+        category_map = self._config.get("category")
+        movie_ids: set[str] = set()
+        if isinstance(category_map, Mapping):
+            movie_ids = {
+                str(value)
+                for key, value in category_map.items()
+                if str(key).startswith("category.movie")
+            }
+        fields = {
+            "name": str(kwargs.get("title") or ""),
+            "smallDescr": str(self._form_fields.get("small_descr") or kwargs.get("subtitle") or ""),
+            "descr": str(self._form_fields.get("descr") or kwargs.get("description") or ""),
+            "category": category,
+            "standard": self._pick(
+                "standard", str(kwargs.get("resolution") or ""), str(defaults.get("standard") or "")
+            ),
+            "videoCodec": str(defaults.get("video_codec") or ""),
+            "audioCodec": str(defaults.get("audio_codec") or ""),
+            "processing": str(defaults.get("processing") or ""),
+            "anonymous": self._anonymous(),
+        }
+        if category in movie_ids and source:
+            fields["source"] = source
+        media_info = str(self._form_fields.get("technical_info") or "")
+        if media_info:
+            fields["mediainfo"] = media_info
+        imdb = self._external_id(str(self._form_fields.get("url") or ""), "tt")
+        if imdb:
+            fields["imdb"] = "tt" + imdb
+        douban = self._external_id(str(self._form_fields.get("dburl") or ""), "db")
+        if douban:
+            fields["douban"] = douban
+        return {key: value for key, value in fields.items() if value}
+
+    def _rousi_fields(self, **kwargs: Any) -> dict[str, str]:
+        fields = {
+            "category_id": str(self._form_fields.get("type") or ""),
+            "title": str(kwargs.get("title") or ""),
+            "subtitle": str(kwargs.get("subtitle") or ""),
+            "description": str(self._form_fields.get("descr") or kwargs.get("description") or ""),
+            "media_info": str(self._form_fields.get("technical_info") or ""),
+            "anonymous": self._anonymous(),
+        }
+        imdb = self._external_id(str(self._form_fields.get("url") or ""), "tt")
+        if imdb:
+            fields["imdb_id"] = imdb
+        douban = self._external_id(str(self._form_fields.get("dburl") or ""), "db")
+        if douban:
+            fields["douban_id"] = douban
+        return {key: value for key, value in fields.items() if value}
+
     async def submit_upload(
         self,
         *,
@@ -135,7 +240,6 @@ class CustomPublishClient:
         torrent_bytes: bytes,
         torrent_filename: str,
     ) -> PublishSubmitResult:
-        del category, resolution, medium
         handlers = {
             "mteam_api": self._submit_mteam,
             "peergo": self._submit_rousi,
@@ -154,6 +258,9 @@ class CustomPublishClient:
             title=title,
             subtitle=subtitle,
             description=description,
+            category=category,
+            resolution=resolution,
+            medium=medium,
             torrent_bytes=torrent_bytes,
             torrent_filename=torrent_filename,
         )
@@ -243,13 +350,17 @@ class CustomPublishClient:
         api_base = str(self._config.get("api_base") or "https://api.m-team.cc").rstrip("/")
         path = str(self._config.get("api_path") or "/api/torrent/createOredit")
         url = urljoin(api_base + "/", path.lstrip("/"))
-        return await self._multipart(
+        result = await self._multipart(
             url=url,
-            fields=self._fields(kwargs["title"], kwargs["subtitle"], kwargs["description"]),
+            fields=self._mteam_fields(**kwargs),
             torrent_bytes=kwargs["torrent_bytes"],
             torrent_filename=kwargs["torrent_filename"],
-            file_field="torrent",
+            file_field="file",
         )
+        if result.remote_url is None and result.remote_torrent_id:
+            detail_url = self._base_url.rstrip("/") + "/detail/" + result.remote_torrent_id
+            return PublishSubmitResult(detail_url, result.remote_torrent_id, result.excerpt)
+        return result
 
     async def _submit_rousi(self, **kwargs: Any) -> PublishSubmitResult:
         session_url = self._url("/api/v1/session")
@@ -261,10 +372,10 @@ class CustomPublishClient:
         headers = {"X-CSRF-Token": csrf} if csrf else {}
         return await self._multipart(
             url=self._url("/api/v1/torrents"),
-            fields=self._fields(kwargs["title"], kwargs["subtitle"], kwargs["description"]),
+            fields=self._rousi_fields(**kwargs),
             torrent_bytes=kwargs["torrent_bytes"],
             torrent_filename=kwargs["torrent_filename"],
-            file_field="torrent",
+            file_field="torrent_file",
             headers=headers,
         )
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from typing import Any
 
 import httpx2
@@ -25,8 +24,9 @@ def _client(
         platform=spec.platform,
         base_url=spec.base_url,
         cookie=cookie,
-        config=asdict(spec.config) if spec.config is not None else None,
-        form_fields=form_fields or {"name": "标题", "descr": "正文"},
+        config=spec.config.raw if spec.config is not None else None,
+        form_fields=form_fields
+        or {"name": "标题", "descr": "正文", "type": "movies", "technical_info": "General"},
         transport=httpx2.MockTransport(handler),
     )
 
@@ -67,9 +67,12 @@ async def test_mteam_multipart_upload() -> None:
 
     result = await _client("MTEAM", handler).submit_upload(**_kwargs())
     assert result.remote_torrent_id == "101"
+    assert result.remote_url == "https://kp.m-team.cc/detail/101"
     assert seen[0].url.path == "/api/torrent/createOredit"
     assert seen[0].headers["X-API-Key"] == "secret"
-    assert b'name="torrent"' in seen[0].content
+    assert b'name="file"' in seen[0].content
+    assert b'name="category"' in seen[0].content
+    assert b'name="videoCodec"' in seen[0].content
 
 
 @pytest.mark.asyncio
@@ -86,7 +89,9 @@ async def test_rousi_session_and_upload() -> None:
     assert result.remote_torrent_id == "202"
     assert [request.url.path for request in seen] == ["/api/v1/session", "/api/v1/torrents"]
     assert seen[1].headers["X-CSRF-Token"] == "csrf-1"
-    assert b'name="torrent"' in seen[1].content
+    assert b'name="torrent_file"' in seen[1].content
+    assert b'name="category_id"' in seen[1].content
+    assert b'name="media_info"' in seen[1].content
 
 
 @pytest.mark.asyncio
