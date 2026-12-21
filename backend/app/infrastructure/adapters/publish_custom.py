@@ -252,7 +252,8 @@ class CustomPublishClient:
         }
         imdb = self._external_id(str(self._form_fields.get("url") or ""), "tt")
         if imdb:
-            fields["imdb_id"] = imdb
+            # PeerGo expects the IMDb id with the "tt" prefix (tt0465925).
+            fields["imdb_id"] = "tt" + imdb
         douban = self._external_id(str(self._form_fields.get("dburl") or ""), "db")
         if douban:
             fields["douban_id"] = douban
