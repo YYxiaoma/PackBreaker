@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -211,6 +212,35 @@ class CustomPublishClient:
             fields["douban"] = douban
         return {key: value for key, value in fields.items() if value}
 
+    def _rousi_facet_selections(self) -> list[dict[str, Any]]:
+        """构造 Rousi 必填 facet：genre(多选)/region(单选)/resolution(单选)。"""
+        cfg = self._config
+        mappings = cfg.get("mappings") or {}
+        if not isinstance(mappings, Mapping):
+            mappings = {}
+        category = str(self._form_fields.get("type") or "other")
+        genre_map = cfg.get("genre_options_by_type") or {}
+        genres = genre_map.get(category) if isinstance(genre_map, Mapping) else None
+        genre_key = "其它"
+        if isinstance(genres, list) and genres:
+            genre_key = str(genres[-1]) if genres else "其它"
+        region_map = mappings.get("region") or {}
+        region_key = (
+            str(region_map.get("default", "other")) if isinstance(region_map, Mapping) else "other"
+        )
+        resolution_map = mappings.get("resolution") or {}
+        standard = str(self._form_fields.get("standard_sel") or "").strip()
+        resolution_key = "other"
+        if isinstance(resolution_map, Mapping):
+            resolution_key = str(
+                resolution_map.get(f"resolution.{standard}", resolution_map.get("default", "other"))
+            )
+        return [
+            {"facet_id": "genre", "option_keys": [genre_key]},
+            {"facet_id": "region", "option_keys": [region_key]},
+            {"facet_id": "resolution", "option_keys": [resolution_key]},
+        ]
+
     def _rousi_fields(self, **kwargs: Any) -> dict[str, str]:
         fields = {
             "category_id": str(self._form_fields.get("type") or ""),
@@ -226,7 +256,10 @@ class CustomPublishClient:
         douban = self._external_id(str(self._form_fields.get("dburl") or ""), "db")
         if douban:
             fields["douban_id"] = douban
-        return {key: value for key, value in fields.items() if value}
+        # PeerGo's contract requires the base fields to be present even
+        # when empty (subtitle/description/media_info); only optional ids
+        # are omitted.
+        return fields
 
     async def submit_upload(
         self,
@@ -239,6 +272,7 @@ class CustomPublishClient:
         medium: str,
         torrent_bytes: bytes,
         torrent_filename: str,
+        screenshots: list[tuple[str, bytes]] | None = None,
     ) -> PublishSubmitResult:
         handlers = {
             "mteam_api": self._submit_mteam,
@@ -263,18 +297,36 @@ class CustomPublishClient:
             medium=medium,
             torrent_bytes=torrent_bytes,
             torrent_filename=torrent_filename,
+            screenshots=screenshots,
         )
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx2.Response:
-        try:
-            async with httpx2.AsyncClient(
-                timeout=self._timeout,
-                follow_redirects=True,
-                transport=self._transport,
-            ) as client:
-                response = await client.request(method, url, **kwargs)
-        except httpx2.HTTPError as exc:
-            raise PublishSiteError("PUBLISH_SITE_UNREACHABLE", f"站点请求失败：{exc}") from exc
+        last_exc: httpx2.HTTPError | None = None
+        response: httpx2.Response | None = None
+        for attempt in range(3):
+            try:
+                async with httpx2.AsyncClient(
+                    timeout=self._timeout,
+                    follow_redirects=True,
+                    transport=self._transport,
+                ) as client:
+                    response = await client.request(method, url, **kwargs)
+                break
+            except httpx2.TransportError as exc:
+                # Transient TLS/connection resets are common on some PT
+                # sites; retry a bounded number of times before failing.
+                last_exc = exc
+                if attempt == 2:
+                    break
+                await asyncio.sleep(0.4 * (attempt + 1))
+            except httpx2.HTTPError as exc:
+                last_exc = exc
+                break
+        if response is None:
+            detail = str(last_exc) or (type(last_exc).__name__ if last_exc else "")
+            raise PublishSiteError(
+                "PUBLISH_SITE_UNREACHABLE", f"站点请求失败：{detail}"
+            ) from last_exc
         text = response.text
         lowered = text.lower()
         if "登录" in text and ("password" in lowered or "username" in lowered):
@@ -333,16 +385,22 @@ class CustomPublishClient:
         torrent_filename: str,
         file_field: str = "file",
         headers: dict[str, str] | None = None,
+        extra_files: list[tuple[str, tuple[str, bytes, str]]] | None = None,
     ) -> PublishSubmitResult:
         request_headers = self._base_headers(referer=url)
         if headers:
             request_headers.update(headers)
+        files: list[tuple[str, tuple[str, bytes, str]]] = [
+            (file_field, (torrent_filename, torrent_bytes, "application/x-bittorrent"))
+        ]
+        if extra_files:
+            files.extend(extra_files)
         response = await self._request(
             "POST",
             url,
             headers=request_headers,
             data=fields,
-            files={file_field: (torrent_filename, torrent_bytes, "application/x-bittorrent")},
+            files=files,
         )
         return self._result(response)
 
@@ -369,7 +427,29 @@ class CustomPublishClient:
         )
         payload = self._json(session_response) or {}
         csrf = _first_text(payload.get("csrf_token")) if isinstance(payload, dict) else ""
-        headers = {"X-CSRF-Token": csrf} if csrf else {}
+        # PeerGo/Rousi requires a client-generated Idempotency-Key and at
+        # least one screenshot on the upload form.
+        headers: dict[str, str] = {}
+        if csrf:
+            headers["X-CSRF-Token"] = csrf
+        headers["Idempotency-Key"] = str(uuid.uuid4())
+        screenshots = list(kwargs.get("screenshots") or [])
+        # PeerGo reads all screenshots from the repeated `screenshots` part.
+        extra_files: list[tuple[str, tuple[str, bytes, str]]] = []
+        facets = self._rousi_facet_selections()
+        for index, facet in enumerate(facets, start=1):
+            extra_files.append(
+                (
+                    "facet_selections",
+                    (
+                        f"facet-selection-{index}.json",
+                        json.dumps(facet, ensure_ascii=False).encode("utf-8"),
+                        "application/json",
+                    ),
+                )
+            )
+        for name, data in screenshots:
+            extra_files.append(("screenshots", (name, data, "image/jpeg")))
         return await self._multipart(
             url=self._url("/api/v1/torrents"),
             fields=self._rousi_fields(**kwargs),
@@ -377,6 +457,7 @@ class CustomPublishClient:
             torrent_filename=kwargs["torrent_filename"],
             file_field="torrent_file",
             headers=headers,
+            extra_files=extra_files,
         )
 
     async def _submit_hxpt(self, **kwargs: Any) -> PublishSubmitResult:

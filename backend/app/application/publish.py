@@ -2596,6 +2596,29 @@ class PublishService:
                 return site
         return None
 
+    def _read_submit_cookie(self, *, site: Any, site_secret_id: str | None) -> str:
+        """读取提交用凭证：ROUSI_PRO 走独立的浏览器会话 Cookie 槽位。
+
+        ROUSI_PRO 上传依赖 Web 会话 Cookie（SITE_DOWNLOAD_COOKIE），它与主
+        API_KEY 分槽存储；其它站点仍用主凭证槽位。
+        """
+        if str(getattr(site, "type", "")) == "ROUSI_PRO":
+            download_secret_id = getattr(site, "download_secret_id", None)
+            if download_secret_id:
+                try:
+                    raw = self._secret_store.get(
+                        download_secret_id, expected_kind="SITE_DOWNLOAD_COOKIE"
+                    )
+                    value = raw.decode("utf-8", errors="replace").strip()
+                    if value:
+                        return value
+                except Exception:  # noqa: BLE001 - 退回空串由上层报错
+                    pass
+            return ""
+        return self._read_site_cookie(
+            secret_id=site_secret_id, site_type=str(getattr(site, "type", ""))
+        )
+
     def _read_site_cookie(self, *, secret_id: str | None, site_type: str) -> str:
         if not secret_id:
             return ""
@@ -4023,19 +4046,7 @@ class PublishService:
                 f"种子改写失败：{exc}",
             )
             return
-        cookie = ""
-        if site_secret_id:
-            try:
-                secret_kind = (
-                    "SITE_API_KEY" if site.type in {"MTEAM", "ROUSI_PRO"} else "SITE_COOKIE"
-                )
-                raw = self._secret_store.get(site_secret_id, expected_kind=secret_kind)
-                cookie = raw.decode("utf-8", errors="replace").strip()
-                if not cookie and site.type in {"MTEAM", "ROUSI_PRO"}:
-                    raw = self._secret_store.get(site_secret_id, expected_kind="SITE_COOKIE")
-                    cookie = raw.decode("utf-8", errors="replace").strip()
-            except Exception:
-                cookie = ""
+        cookie = self._read_submit_cookie(site=site, site_secret_id=site_secret_id)
         if not cookie:
             self._add_journal(item_id, "SUBMIT", result="FAILED", response_summary="站点凭证缺失")
             self._finish_entry_failure(
@@ -4141,16 +4152,39 @@ class PublishService:
                     form_fields=form_fields,
                     transport=self._publisher_transport,
                 )
-            outcome = await client.submit_upload(
-                title=title_value,
-                subtitle=subtitle_value,
-                description=description_value,
-                category=category_value,
-                resolution=resolution_value,
-                medium=medium_value,
-                torrent_bytes=target_bytes,
-                torrent_filename=f"{_safe_filename(title_value)}.torrent",
-            )
+            screenshots: list[tuple[str, bytes]] = []
+            if site.type == "ROUSI_PRO":
+                selected_ids = {
+                    str(item_id_)
+                    for item_id_ in (fields_snapshot.get("selected_screenshot_ids") or [])
+                }
+                seen_shot_paths: set[str] = set()
+                for shot in screenshot_snapshots:
+                    if not shot.get("selected") and shot["id"] not in selected_ids:
+                        continue
+                    shot_path = self._resolve_rel(str(shot.get("file_path") or ""))
+                    if shot_path is None or not shot_path.is_file():
+                        continue
+                    shot_key = str(shot_path)
+                    if shot_key in seen_shot_paths:
+                        continue
+                    seen_shot_paths.add(shot_key)
+                    screenshots.append((shot_path.name, shot_path.read_bytes()))
+                    if len(screenshots) >= 6:
+                        break
+            submit_kwargs: dict[str, Any] = {
+                "title": title_value,
+                "subtitle": subtitle_value,
+                "description": description_value,
+                "category": category_value,
+                "resolution": resolution_value,
+                "medium": medium_value,
+                "torrent_bytes": target_bytes,
+                "torrent_filename": f"{_safe_filename(title_value)}.torrent",
+            }
+            if site.type == "ROUSI_PRO":
+                submit_kwargs["screenshots"] = screenshots
+            outcome = await client.submit_upload(**submit_kwargs)
         except PublishSiteError as exc:
             result_path.parent.mkdir(parents=True, exist_ok=True)
             if exc.unknown_result:
@@ -4500,7 +4534,6 @@ class PublishService:
                     ErrorCode.PUBLISH_SITE_UNSUPPORTED, f"{site.name} 的发布适配器尚未就绪", 409
                 )
             title = str(draft.fields.get("title") or "").strip()
-            site_type = site.type
             site_name = site.name
             site_base_url = site.base_url
             site_secret_id = site.secret_id
@@ -4514,7 +4547,7 @@ class PublishService:
             info_source = spec.info_source_tag
         if not title:
             raise _app_error(ErrorCode.PUBLISH_INVALID_INPUT, "标题为空，无法回查", 409)
-        cookie = self._read_site_cookie(secret_id=site_secret_id, site_type=site_type)
+        cookie = self._read_submit_cookie(site=site, site_secret_id=site_secret_id)
         if not cookie:
             raise _app_error(
                 ErrorCode.PUBLISH_SITE_AUTH_EXPIRED, "站点凭证缺失，无法回查发布结果", 409
