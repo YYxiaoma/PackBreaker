@@ -243,6 +243,10 @@ const path = require('node:path');
       ai:{configured:false,revise_enabled:false},
     }));
     await page.route('**/api/v1/publish/catalog',route=>fulfillJson(route,{items:[],catalog:[]}));
+    await page.route('**/api/v1/cross-seeding/summary',route=>fulfillJson(route,{
+      auto_approved:false,candidate_count:0,failed_today:0,last_scanned_at:null,
+      run_count:0,site_count:0,skipped_today:0,source_count:0,success_today:0,
+    }));
     // Template listing is a first-class Task Center API; keep the browser gate fully isolated.
     await page.route('**/api/v1/unpack/templates',route=>fulfillJson(route,{items:[]}));
     await page.route('**/api/v1/system/health',route=>fulfillJson(route,{
@@ -861,28 +865,27 @@ const path = require('node:path');
           headingPresent:Boolean(document.querySelector('.overview-monitor-grid h2'))};
       });
       assert.ok(metrics.scrollWidth<=metrics.innerWidth+1,`${viewport.name} 不应横向溢出`);
-      assert.equal(metrics.cardCount,6,`${viewport.name} 必须有六张独立系统状态卡`);
+      assert.equal(metrics.cardCount,7,`${viewport.name} 必须有七张独立系统状态卡`);
       assert.ok(metrics.headingPresent,`${viewport.name} 独立卡片应包含各自标题`);
       assert.ok(metrics.lifeWidth>0,`${viewport.name} 应展示生命周期`);
       for(const card of metrics.cards){
         assert.ok(card.width>0&&card.height>0,`${viewport.name} 状态卡必须可见`);
-        assert.ok(card.bottom<=metrics.lifeTop+1,`${viewport.name} 生命周期必须位于六张状态卡下方`);
+        assert.ok(card.bottom<=metrics.lifeTop+1,`${viewport.name} 生命周期必须位于七张状态卡下方`);
       }
-      if(viewport.width>=1440&&viewport.width<2000){
-        for(let i=1;i<3;i+=1)assert.ok(Math.abs(metrics.cards[i].top-metrics.cards[0].top)<3,`${viewport.name} 第一行三列应对齐`);
-        for(let i=4;i<6;i+=1)assert.ok(Math.abs(metrics.cards[i].top-metrics.cards[3].top)<3,`${viewport.name} 第二行三列应对齐`);
+      if(viewport.width>1180){
+        for(let i=1;i<metrics.cards.length;i+=1)assert.ok(Math.abs(metrics.cards[i].top-metrics.cards[0].top)<3,`${viewport.name} 七张监控卡应横向一行对齐`);
       }
       if(viewport.width===2560){
-        for(const card of metrics.cards)assert.ok(Math.abs(card.top-metrics.cards[0].top)<3,'2560px 六张监控卡必须横向一行');
+        for(const card of metrics.cards)assert.ok(Math.abs(card.top-metrics.cards[0].top)<3,'2560px 七张监控卡必须横向一行');
         const body=await page.locator('.overview-dashboard').boundingBox();
         assert.ok(body.height<1300,'2560×1440 总览主要内容应保持一屏内');
       }
-      assert.equal(await page.locator('.overview-business-grid > .business-card').count(),2);
+      assert.equal(await page.locator('.overview-business-grid > .business-card').count(),4,'总览应展示拆包辅种、数据去重、辅种任务与发种任务四张业务卡');
       assert.ok((await page.locator('.overview-kpi-grid').innerText()).includes('1,158'),'成功项使用真实聚合接口');
       assert.ok((await page.locator('.overview-kpi-grid').innerText()).includes('96.5%'),'成功率排除未结束项');
       assert.ok((await page.locator('.overview-kpi-grid').innerText()).includes('≥'),'缺少历史体积时标注下界');
       if(viewport.width===390){
-        for(let i=1;i<6;i+=1)assert.ok(metrics.cards[i].top>=metrics.cards[i-1].bottom-1,'390px 状态卡应单列');
+        for(let i=1;i<7;i+=1)assert.ok(metrics.cards[i].top>=metrics.cards[i-1].bottom-1,'390px 状态卡应单列');
       }
       assert.equal(await page.getByText('最近动态',{exact:true}).count(),0,'总览不再展示最近动态卡');
       assert.equal(await page.getByText('快捷操作',{exact:true}).count(),0,'总览不再展示快捷操作卡');
@@ -991,14 +994,14 @@ const path = require('node:path');
     await userDrawer.getByText('深色',{exact:true}).click();
     await page.keyboard.press('Escape');
     const darkCards=page.locator('.overview-monitor-grid > .monitor-card');
-    assert.equal(await darkCards.count(),6,'深色主题仍需展示六张独立状态卡');
+    assert.equal(await darkCards.count(),7,'深色主题仍需展示七张独立状态卡');
     assert.ok((await darkCards.first().evaluate(el=>getComputedStyle(el).backgroundColor))!=='rgba(0, 0, 0, 0)','深色状态卡背景须可见');
     await page.screenshot({path:path.join(output,'overview-dark-1440.png'),fullPage:true});
     await userMenuTrigger.click();
     await userDrawer.getByText('浅色',{exact:true}).click();
     await page.keyboard.press('Escape');
     const lightCards=page.locator('.overview-monitor-grid > .monitor-card');
-    assert.equal(await lightCards.count(),6,'浅色主题仍需展示六张独立状态卡');
+    assert.equal(await lightCards.count(),7,'浅色主题仍需展示七张独立状态卡');
     assert.ok((await lightCards.first().evaluate(el=>getComputedStyle(el).backgroundColor))!=='rgba(0, 0, 0, 0)','浅色状态卡背景须可见');
     await page.screenshot({path:path.join(output,'overview-light-1440.png'),fullPage:true});
     console.log(`总览首屏 ${overviewFirstPaintMs}ms；已检查 2560/1920/1440/1280/390 五档布局与明暗主题`);
