@@ -41,7 +41,7 @@ RUN apk add --no-cache build-base pkgconf curl xz zimg-dev libplacebo-dev dav1d-
     && python /tmp/collect_media_tools.py /media-tools --base-manifest /tmp/base-libs.sha256
 
 FROM python:3.11.16-alpine@sha256:cd04730b8511def3fbf14204d66a0c1536f290b8e896ed5a94cd64cb15ac1356 AS runtime
-ARG VERSION=1.4.1
+ARG VERSION=1.5.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="PackBreaker" \
