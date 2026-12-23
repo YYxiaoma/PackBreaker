@@ -156,6 +156,7 @@ export interface PublishSourceDetail {
     local_evidence: Record<string, unknown>;
     torrent_build_state: string;
     torrent_build_progress: Record<string, unknown>;
+    updated_at?: string;
   };
   task: {
     id: string;
@@ -224,6 +225,7 @@ export interface PublishCatalogItem {
   profile_name: string | null;
   platform: string | null;
   adapter_ready: boolean;
+  live_verified: boolean;
   enabled: boolean;
   info_source_tag: string | null;
 }
@@ -236,6 +238,7 @@ export interface PublishCatalogResponse {
     base_url: string;
     platform: string;
     adapter_ready: boolean;
+    live_verified: boolean;
     info_source_tag: string | null;
   }>;
 }
@@ -358,8 +361,50 @@ export interface PublishCandidate {
   save_path?: string | null;
   seed_path?: string | null;
   source_site_id?: string | null;
+  site_id?: string | null;
+  site_name?: string | null;
+  site_key?: string | null;
+  torrent_id?: string | null;
+  url?: string | null;
   published_sites: string[];
+  published_site_names?: string[];
   local_ready: boolean | null;
+}
+
+export interface PublishItemDerived {
+  item_id: string;
+  source_id: string;
+  source_revision: number;
+  current_draft_revision: number;
+  target_site_id: string;
+  target_site_name: string;
+  target_site_code: string;
+  status: string;
+  base_fields: Record<string, unknown>;
+  override_fields: Record<string, unknown>;
+  override_active: boolean;
+  effective_fields: Record<string, unknown>;
+  derived: {
+    title: string;
+    subtitle: string;
+    category: string;
+    resolution: string;
+    medium: string;
+    description: string;
+    statement: string;
+    media_info: string;
+    tags: unknown;
+    description_format: string;
+    screenshot_min: number;
+    screenshot_max: number;
+    title_max_length: number;
+    selected_screenshot_count: number;
+    standardized: Record<string, unknown>;
+    form_fields: Record<string, string>;
+    form_field_count: number;
+    rejection: string | null;
+  };
+  prechecks: PublishPrecheck[];
 }
 
 export interface PublishCapabilities {
@@ -494,7 +539,7 @@ export async function cancelQueueEntry(entryId: string): Promise<void> {
 export async function reviewPublishItem(
   itemId: string,
   payload: {
-    decision: 'APPROVE' | 'REJECT';
+    decision: 'APPROVE' | 'REJECT' | 'CANCEL';
     mode?: 'NOW' | 'QUEUE';
     downloader_id?: string | null;
     reason?: string;
@@ -603,12 +648,32 @@ export async function revertPublishAiField(
 export async function listPublishCandidates(
   kind: 'seeding' | 'published' | 'site',
   query?: string,
+  siteId?: string,
 ): Promise<PublishCandidate[]> {
   const response = await apiClient.get<{ items: PublishCandidate[] }>(
     '/publish/sources/candidates',
-    { params: { kind, query } },
+    { params: { kind, query, site_id: siteId } },
   );
   return response.data.items;
+}
+
+export async function getPublishItemDerived(itemId: string): Promise<PublishItemDerived> {
+  const response = await apiClient.get<PublishItemDerived>(
+    `/publish/items/${encodeURIComponent(itemId)}/derived`,
+  );
+  return response.data;
+}
+
+export async function savePublishItemOverride(
+  itemId: string,
+  fields: Record<string, unknown>,
+  revision?: number,
+): Promise<PublishItemDerived> {
+  const response = await apiClient.put<PublishItemDerived>(
+    `/publish/items/${encodeURIComponent(itemId)}/override`,
+    { fields, revision },
+  );
+  return response.data;
 }
 
 export async function inspectLocalPath(path: string): Promise<LocalInspectResult> {
@@ -621,10 +686,6 @@ export async function inspectLocalPath(path: string): Promise<LocalInspectResult
 export async function getPublishCatalog(): Promise<PublishCatalogResponse> {
   const response = await apiClient.get<PublishCatalogResponse>('/publish/catalog');
   return response.data;
-}
-
-export async function setSitePublish(siteId: string, enabled: boolean): Promise<void> {
-  await apiClient.put(`/publish/sites/${encodeURIComponent(siteId)}/setting`, { enabled });
 }
 
 export async function getPublishSettings(): Promise<PublishSettingsPayload> {
@@ -688,6 +749,7 @@ export async function getPublishCapabilities(): Promise<PublishCapabilities> {
 
 export async function getPublishStats(siteId?: string): Promise<{
   total_success: number;
+  total_existing?: number;
   total_failed: number;
   sites: Array<{
     site_id: string;
@@ -697,6 +759,12 @@ export async function getPublishStats(siteId?: string): Promise<{
     failed: number;
     last_submitted_at: string | null;
   }>;
+  todo?: {
+    pending_review: number;
+    needs_manual: number;
+    publishing: number;
+    failed_today: number;
+  };
 }> {
   const response = await apiClient.get('/publish/stats', {
     params: siteId ? { site_id: siteId } : {},

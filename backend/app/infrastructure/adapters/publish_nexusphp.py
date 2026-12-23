@@ -321,6 +321,72 @@ def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
     return any(keyword.lower() in lowered for keyword in keywords)
 
 
+_UPLOAD_SUCCESS_KEYWORDS = (
+    "发布成功",
+    "上传成功",
+    "种子已发布",
+    "成功发布",
+    "uploaded successfully",
+    "torrent uploaded",
+    "successfully uploaded",
+)
+_UPLOAD_DETAILS_ID_RE = re.compile(r"details\.php\?id=(\d+)", re.I)
+
+
+def _details_url(base_url: str, matched: str) -> str:
+    return urljoin(base_url.rstrip("/") + "/", matched)
+
+
+def _extract_upload_redirect(
+    base_url: str,
+    final_url: str,
+    body: str,
+    history_locations: tuple[str, ...] = (),
+) -> tuple[str | None, str | None]:
+    """只从真实跳转/成功页重定向链接中提取种子 ID，避免误抓页面里任意详情页链接。"""
+    for candidate in (final_url, *history_locations):
+        match = _UPLOAD_DETAILS_ID_RE.search(str(candidate or ""))
+        if match:
+            return _details_url(base_url, match.group(0)), match.group(1)
+    for meta in re.finditer(r"<meta\b[^>]*>", body, re.I):
+        tag = meta.group(0)
+        if "refresh" not in tag.lower():
+            continue
+        content = re.search(r"""content\s*=\s*["']([^"']*)["']""", tag, re.I)
+        if not content:
+            continue
+        target = re.search(r"""url\s*=\s*([^;\s"']+)""", content.group(1), re.I)
+        if not target:
+            continue
+        match = _UPLOAD_DETAILS_ID_RE.search(target.group(1))
+        if match:
+            return _details_url(base_url, match.group(0)), match.group(1)
+    for pattern in (
+        r"""location(?:\.href)?\s*=\s*["']([^"']+)["']""",
+        r"""location\.replace\(\s*["']([^"']+)["']\s*\)""",
+    ):
+        for js_match in re.finditer(pattern, body, re.I):
+            match = _UPLOAD_DETAILS_ID_RE.search(js_match.group(1))
+            if match:
+                return _details_url(base_url, match.group(0)), match.group(1)
+    for anchor in re.finditer(
+        r"""<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
+        body,
+        re.I | re.S,
+    ):
+        href = anchor.group(1)
+        if "details.php?id=" not in href.lower():
+            continue
+        label = re.sub(r"<[^>]+>", " ", anchor.group(2))
+        if "uploaded=1" in href.lower() or _contains_any(
+            label, ("点击这里", "这里", "查看种子", "继续", "详情", "返回", "here", "continue")
+        ):
+            match = _UPLOAD_DETAILS_ID_RE.search(href)
+            if match:
+                return _details_url(base_url, match.group(0)), match.group(1)
+    return None, None
+
+
 def _choose_option(
     options: tuple[tuple[str, str], ...],
     keywords: tuple[str, ...],
@@ -337,7 +403,15 @@ def _resolve_action(base_url: str, action: str) -> str:
     return urljoin(base_url.rstrip("/") + "/", action)
 
 
-def _exception_code(exc: BaseException) -> PublishSiteError:
+def _exception_code(exc: BaseException, *, submitted: bool = False) -> PublishSiteError:
+    if isinstance(exc, (httpx2.ConnectError, httpx2.ConnectTimeout)):
+        return PublishSiteError("PUBLISH_SITE_UNREACHABLE", "无法连接站点，请检查网络与站点地址")
+    if submitted:
+        return PublishSiteError(
+            "PUBLISH_SITE_UNKNOWN_RESULT",
+            "提交请求已发出但未收到完整响应，结果未知，需回查",
+            unknown_result=True,
+        )
     if isinstance(exc, httpx2.TimeoutException):
         return PublishSiteError(
             "PUBLISH_SITE_UNKNOWN_RESULT", "站点请求超时，提交结果未知，需回查", unknown_result=True
@@ -530,7 +604,7 @@ class NexusPhpPublishClient:
                     },
                 )
         except httpx2.HTTPError as exc:
-            raise _exception_code(exc) from exc
+            raise _exception_code(exc, submitted=True) from exc
         body = response.text
         excerpt = re.sub(r"\s+", " ", body)[:500]
         final_url = str(response.url)
@@ -540,13 +614,19 @@ class NexusPhpPublishClient:
                 f"站点返回 HTTP {response.status_code}，提交结果未知，需回查",
                 unknown_result=True,
             )
-        id_match = re.search(r"details\.php\?id=(\d+)", final_url) or re.search(
-            r"details\.php\?id=(\d+)", body
+        history_locations = tuple(
+            str(prior.headers.get("location") or "") for prior in response.history
         )
-        if id_match:
+        remote_url, remote_torrent_id = _extract_upload_redirect(
+            self._base_url,
+            final_url,
+            body,
+            history_locations=history_locations,
+        )
+        if remote_url and remote_torrent_id:
             return PublishSubmitResult(
-                remote_url=urljoin(self._base_url.rstrip("/") + "/", id_match.group(0)),
-                remote_torrent_id=id_match.group(1),
+                remote_url=remote_url,
+                remote_torrent_id=remote_torrent_id,
                 excerpt=excerpt,
             )
         lowered = body.lower()
@@ -554,13 +634,14 @@ class NexusPhpPublishClient:
             raise PublishSiteError("PUBLISH_SITE_CAPTCHA_REQUIRED", "站点要求验证码或人机校验")
         if "登录" in body and ("password" in lowered or "username" in lowered):
             raise PublishSiteError("PUBLISH_SITE_AUTH_EXPIRED", "站点登录已失效，请重新配置 Cookie")
-        if _contains_any(body, ("已经存在", "已存在", "重复种子", "重种", "duplicate")):
+        if _contains_any(
+            body,
+            ("已经存在", "已存在", "重复种子", "重种", "duplicate", "already exists"),
+        ):
             raise PublishSiteError("PUBLISH_SITE_DUPLICATE", "目标站已存在相同种子")
         if _contains_any(body, ("没有权限", "权限不足", "禁止发布", "不允许发布")):
             raise PublishSiteError("PUBLISH_SITE_REJECTED", "站点返回：没有发种权限")
-        if response.status_code == 200 and _contains_any(
-            body, ("发布成功", "上传成功", "种子已发布")
-        ):
+        if response.status_code == 200 and _contains_any(body, _UPLOAD_SUCCESS_KEYWORDS):
             return PublishSubmitResult(remote_url=None, remote_torrent_id=None, excerpt=excerpt)
         raise PublishSiteError(
             "PUBLISH_SITE_REJECTED",
@@ -641,6 +722,53 @@ class NexusPhpPublishClient:
                 "PUBLISH_SITE_UNREACHABLE", f"来源站详情页返回 HTTP {response.status_code}"
             )
         return response.text
+
+    async def download_torrent(self, torrent_id: str) -> bytes:
+        """按种子 ID 下载来源站 .torrent 文件（需已登录 Cookie）。"""
+        cleaned = (torrent_id or "").strip()
+        if not cleaned:
+            raise PublishSiteError("PUBLISH_INVALID_INPUT", "缺少来源种子 ID")
+        url = urljoin(
+            self._base_url.rstrip("/") + "/",
+            f"download.php?id={quote(cleaned, safe='')}",
+        )
+        headers = self._headers(referer=url)
+        headers["Accept"] = "application/x-bittorrent,application/octet-stream,*/*"
+        try:
+            async with httpx2.AsyncClient(
+                timeout=self._timeout,
+                headers=headers,
+                follow_redirects=True,
+                transport=self._transport,
+            ) as client:
+                response = await client.get(url)
+        except httpx2.HTTPError as exc:
+            raise _exception_code(exc) from exc
+        final_path = urlsplit(str(response.url)).path.lower()
+        if "login" in final_path:
+            raise PublishSiteError("PUBLISH_SITE_AUTH_EXPIRED", "来源站登录已失效，无法下载种子")
+        if response.status_code >= 500:
+            raise PublishSiteError(
+                "PUBLISH_SITE_UNREACHABLE", f"来源站返回 HTTP {response.status_code}"
+            )
+        if response.status_code in {401, 403}:
+            raise PublishSiteError(
+                "PUBLISH_SITE_AUTH_EXPIRED", f"来源站下载种子返回 HTTP {response.status_code}"
+            )
+        if response.status_code != 200:
+            raise PublishSiteError(
+                "PUBLISH_SITE_UNREACHABLE", f"来源站返回 HTTP {response.status_code}"
+            )
+        content = bytes(response.content or b"")
+        if content.lstrip().startswith(b"d"):
+            return content
+        preview = content[:4096].decode("utf-8", errors="replace")
+        lowered = preview.lower()
+        if "captcha" in lowered or "验证码" in preview or "人机" in preview:
+            raise PublishSiteError("PUBLISH_SITE_CAPTCHA_REQUIRED", "来源站下载种子需要验证码")
+        if "password" in lowered or "登录" in preview or "login" in lowered:
+            raise PublishSiteError("PUBLISH_SITE_AUTH_EXPIRED", "来源站登录已失效，无法下载种子")
+        raise PublishSiteError("PUBLISH_SITE_REJECTED", "来源站未返回 .torrent 文件")
 
 
 def build_headers(cookie: str, user_agent: str | None = None) -> dict[str, str]:

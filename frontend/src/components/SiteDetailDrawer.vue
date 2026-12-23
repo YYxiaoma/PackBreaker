@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import { Activity, BarChart3, Clock3, Link2, RefreshCw, UserRound } from '@lucide/vue';
 
 import { toApiProblem } from '../api/client';
+import { getPublishStats } from '../api/publish';
 import {
   getSiteDetail,
   listSiteSeeding,
@@ -38,8 +39,16 @@ const detailCache = new Map<string, SiteDetail>();
 let detailRequestSequence = 0;
 let historyRequestSequence = 0;
 let seedingRequestSequence = 0;
+let publishStatsRequestSequence = 0;
 const history = ref<SiteSyncHistoryItem[]>([]);
 const seeding = ref<SiteSeeding | null>(null);
+type SitePublishStats = {
+  success: number;
+  existing: number;
+  failed: number;
+  last_submitted_at: string | null;
+};
+const publishStats = ref<SitePublishStats | null>(null);
 const loading = ref(false);
 // 同步状态按站点记录：一个站点在同步时，不能让其他站点的「立即同步」也置灰。
 const syncingSiteIds = ref<Set<string>>(new Set());
@@ -85,6 +94,7 @@ watch(
       detailRequestSequence += 1;
       historyRequestSequence += 1;
       seedingRequestSequence += 1;
+      publishStatsRequestSequence += 1;
       loading.value = false;
       historyLoading.value = false;
       seedingLoading.value = false;
@@ -94,8 +104,10 @@ watch(
     if (siteId !== previousSiteId || !wasOpen) {
       historyRequestSequence += 1;
       seedingRequestSequence += 1;
+      publishStatsRequestSequence += 1;
       history.value = [];
       seeding.value = null;
+      publishStats.value = null;
       historyLoading.value = false;
       seedingLoading.value = false;
     }
@@ -114,6 +126,7 @@ watch(activeTab, (tab) => {
 async function loadDetail() {
   const siteId = props.siteId;
   if (!siteId) return;
+  void loadPublishStats(siteId);
 
   const requestSequence = ++detailRequestSequence;
   const cached = detailCache.get(siteId);
@@ -202,6 +215,33 @@ async function loadHistory() {
     }
   } finally {
     if (requestSequence === historyRequestSequence) historyLoading.value = false;
+  }
+}
+
+async function loadPublishStats(siteId: string) {
+  const requestSequence = ++publishStatsRequestSequence;
+  try {
+    const loaded = await getPublishStats(siteId);
+    if (
+      requestSequence !== publishStatsRequestSequence ||
+      props.siteId !== siteId ||
+      !props.modelValue
+    ) {
+      return;
+    }
+    const bucket = loaded.sites.find((item) => item.site_id === siteId);
+    publishStats.value = bucket
+      ? {
+          success: bucket.success,
+          existing: bucket.existing,
+          failed: bucket.failed,
+          last_submitted_at: bucket.last_submitted_at,
+        }
+      : { success: 0, existing: 0, failed: 0, last_submitted_at: null };
+  } catch {
+    if (requestSequence === publishStatsRequestSequence && props.siteId === siteId) {
+      publishStats.value = null;
+    }
   }
 }
 
@@ -455,6 +495,30 @@ function siteTypeLabel(type: string): string {
                     ><strong>{{ valueOrDash(detail.statistics.bonus_per_hour) }}</strong>
                   </div>
                 </div>
+              </section>
+
+              <section class="detail-section">
+                <div class="detail-section-title"><BarChart3 :size="17" />本工具发种</div>
+                <div class="stat-grid">
+                  <div>
+                    <span>发布成功</span><strong>{{ publishStats?.success ?? 0 }}</strong>
+                  </div>
+                  <div>
+                    <span>已存在</span><strong>{{ publishStats?.existing ?? 0 }}</strong>
+                  </div>
+                  <div>
+                    <span>失败 / 待人工</span><strong>{{ publishStats?.failed ?? 0 }}</strong>
+                  </div>
+                  <div>
+                    <span>最近发种时间</span
+                    ><strong>{{
+                      publishStats?.last_submitted_at
+                        ? formatDate(publishStats.last_submitted_at)
+                        : '—'
+                    }}</strong>
+                  </div>
+                </div>
+                <p class="publish-stats-hint">按本工具发种任务聚合，不替代站点自身发种数</p>
               </section>
 
               <section class="detail-section">
@@ -893,6 +957,13 @@ function siteTypeLabel(type: string): string {
 .stat-grid strong {
   margin-top: 4px;
   font-size: 14px;
+}
+
+.publish-stats-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 @media (max-width: 800px) {

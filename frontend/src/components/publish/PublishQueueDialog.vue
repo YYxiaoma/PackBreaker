@@ -7,6 +7,7 @@ import {
   getPublishQueue,
   reAddSeed,
   reconcilePublishItem,
+  resolveManualPublishItem,
   retryPublishItem,
   type PublishQueueRecord,
   type PublishQueueResponse,
@@ -85,7 +86,7 @@ async function load(): Promise<void> {
 
 async function act(
   record: PublishQueueRecord,
-  kind: 'retry' | 're-add' | 'reconcile' | 'cancel',
+  kind: 'retry' | 're-add' | 'reconcile' | 'cancel' | 'manual',
 ): Promise<void> {
   busyId.value = record.item_id;
   try {
@@ -101,6 +102,18 @@ async function act(
         ElMessage.warning(result.message || '回查未找到已提交种子，已保留需人工处理');
       } else {
         ElMessage.success(result.message || '回查成功，已确认提交');
+      }
+    } else if (kind === 'manual') {
+      const result = await resolveManualPublishItem(record.item_id, 'auto');
+      const actionLabels: Record<string, string> = {
+        reconcile: '已自动回查并确认结果',
+        re_add_seed: '已自动执行加种补偿',
+        retry: '已自动重新加入发布队列',
+      };
+      if (result.result === 'NOT_FOUND') {
+        ElMessage.warning(result.message || '回查未找到已提交种子，仍保留需人工处理');
+      } else {
+        ElMessage.success(result.message || actionLabels[result.action ?? ''] || '人工处理已执行');
       }
     } else {
       await cancelQueueEntry(record.entry_id);
@@ -185,20 +198,20 @@ watch(
     </div>
 
     <div class="queue-stats">
-      <div class="stat-chip">
-        <span class="dot success" /> 成功 <strong>{{ queue?.counts.success ?? 0 }}</strong>
+      <div class="stat-chip success">
+        <span class="queue-dot" /> 成功 <strong>{{ queue?.counts.success ?? 0 }}</strong>
       </div>
-      <div class="stat-chip">
-        <span class="dot info" /> 已存在 <strong>{{ queue?.counts.existing ?? 0 }}</strong>
+      <div class="stat-chip info">
+        <span class="queue-dot" /> 已存在 <strong>{{ queue?.counts.existing ?? 0 }}</strong>
       </div>
-      <div class="stat-chip">
-        <span class="dot danger" /> 失败 <strong>{{ queue?.counts.failed ?? 0 }}</strong>
+      <div class="stat-chip danger">
+        <span class="queue-dot" /> 失败 <strong>{{ queue?.counts.failed ?? 0 }}</strong>
       </div>
-      <div class="stat-chip">
-        <span class="dot primary" /> 排队 <strong>{{ queue?.counts.queued ?? 0 }}</strong>
+      <div class="stat-chip primary">
+        <span class="queue-dot" /> 排队 <strong>{{ queue?.counts.queued ?? 0 }}</strong>
       </div>
-      <div class="stat-chip">
-        <span class="dot warning" /> 待人工 <strong>{{ queue?.counts.needs_manual ?? 0 }}</strong>
+      <div class="stat-chip warning">
+        <span class="queue-dot" /> 待人工 <strong>{{ queue?.counts.needs_manual ?? 0 }}</strong>
       </div>
       <div class="stats-grow" />
       <el-button size="small" @click="retryAllFailed">重试全部失败</el-button>
@@ -230,8 +243,15 @@ watch(
         <tbody>
           <template v-for="record in queue.records" :key="record.entry_id">
             <tr>
-              <td>
-                <div class="seed-title">{{ seedName(record) }}</div>
+              <td class="seed-cell">
+                <el-tooltip
+                  :content="seedName(record)"
+                  placement="top-start"
+                  :show-after="250"
+                  popper-class="seed-title-tooltip"
+                >
+                  <div class="seed-title">{{ seedName(record) }}</div>
+                </el-tooltip>
                 <div class="tiny">来源 ID {{ record.source_id.slice(0, 8) }}</div>
               </td>
               <td>{{ record.target_site_name }}</td>
@@ -268,6 +288,15 @@ watch(
               </td>
               <td>
                 <div class="row-ops">
+                  <el-button
+                    v-if="record.can_resolve_manual"
+                    link
+                    type="danger"
+                    size="small"
+                    :loading="busyId === record.item_id"
+                    @click="act(record, 'manual')"
+                    >人工处理</el-button
+                  >
                   <el-button
                     v-if="record.can_reconcile"
                     link
@@ -383,27 +412,35 @@ watch(
 }
 .stat-chip strong {
   font-size: 14px;
+  color: inherit;
 }
-.dot {
-  width: 6px;
-  height: 6px;
+.stat-chip.success {
+  background: #ecfdf3;
+  color: #15803d;
+}
+.stat-chip.info {
+  background: #f1f5f9;
+  color: #475569;
+}
+.stat-chip.danger {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.stat-chip.primary {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.stat-chip.warning {
+  background: #fff7e6;
+  color: #b45309;
+}
+.queue-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   display: inline-block;
-}
-.dot.success {
-  background: #16a34a;
-}
-.dot.info {
-  background: #94a3b8;
-}
-.dot.danger {
-  background: #dc2626;
-}
-.dot.primary {
-  background: #216be5;
-}
-.dot.warning {
-  background: #d97706;
+  flex-shrink: 0;
+  background: currentColor;
 }
 .stats-grow {
   flex: 1;
@@ -427,11 +464,25 @@ watch(
   font-size: 12px;
   vertical-align: top;
 }
+.seed-cell {
+  width: 210px;
+  max-width: 210px;
+}
 .seed-title {
+  display: block;
+  width: 100%;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink);
   font-weight: 500;
   line-height: 1.5;
-  word-break: break-word;
+}
+:global(.seed-title-tooltip) {
+  max-width: 520px;
+  line-height: 1.5;
+  word-break: break-all;
 }
 .tiny {
   font-size: 12px;

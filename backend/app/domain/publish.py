@@ -95,6 +95,7 @@ class PublishAssetKind(StrEnum):
 class PublishReviewDecision(StrEnum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
+    CANCEL = "CANCEL"
 
 
 class PublishAiStatus(StrEnum):

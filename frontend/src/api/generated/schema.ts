@@ -1689,6 +1689,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/publish/items/{item_id}/derived': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Item Derived */
+    get: operations['get_item_derived_api_v1_publish_items__item_id__derived_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/publish/items/{item_id}/override': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Save Item Override */
+    put: operations['save_item_override_api_v1_publish_items__item_id__override_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/publish/items/{item_id}/re-add-seed': {
     parameters: {
       query?: never;
@@ -1854,23 +1888,6 @@ export interface paths {
     put?: never;
     /** Test Image Host */
     post: operations['test_image_host_api_v1_publish_settings_image_host_test_post'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/publish/sites/{site_id}/setting': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    /** Set Site Publish */
-    put: operations['set_site_publish_api_v1_publish_sites__site_id__setting_put'];
-    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -4960,6 +4977,15 @@ export interface components {
       /** Status */
       status: string;
     };
+    /** ItemOverrideRequest */
+    ItemOverrideRequest: {
+      /** Fields */
+      fields?: {
+        [key: string]: unknown;
+      };
+      /** Revision */
+      revision?: number | null;
+    };
     /** LoginRequest */
     LoginRequest: {
       /**
@@ -5528,7 +5554,7 @@ export interface components {
      * PublishReviewDecision
      * @enum {string}
      */
-    PublishReviewDecision: 'APPROVE' | 'REJECT';
+    PublishReviewDecision: 'APPROVE' | 'REJECT' | 'CANCEL';
     /**
      * PublishSourceKind
      * @enum {string}
@@ -6381,11 +6407,6 @@ export interface components {
       port?: number | null;
       /** Username */
       username?: string | null;
-    };
-    /** SitePublishSettingRequest */
-    SitePublishSettingRequest: {
-      /** Enabled */
-      enabled: boolean;
     };
     /** SiteSeedingItemResponse */
     SiteSeedingItemResponse: {
@@ -7684,6 +7705,36 @@ export interface components {
       generated_at: string;
       /** Observed Torrents */
       observed_torrents: number;
+      /**
+       * Publish Avg Daily Upload Bytes
+       * @default 0
+       */
+      publish_avg_daily_upload_bytes: number;
+      /**
+       * Publish Observed Torrents
+       * @default 0
+       */
+      publish_observed_torrents: number;
+      /**
+       * Publish Published Count
+       * @default 0
+       */
+      publish_published_count: number;
+      /**
+       * Publish Seeding Count
+       * @default 0
+       */
+      publish_seeding_count: number;
+      /**
+       * Publish Shared Hash Excluded
+       * @default 0
+       */
+      publish_shared_hash_excluded: number;
+      /**
+       * Publish Upload Bytes
+       * @default 0
+       */
+      publish_upload_bytes: number;
       /** Retention Days */
       retention_days: number;
       /** Total Bonus Contribution */
@@ -7720,6 +7771,11 @@ export interface components {
       downloader_id: string;
       /** Key */
       key: string;
+      /**
+       * Origin Publish
+       * @default false
+       */
+      origin_publish: boolean;
       /** Reclaimable Bytes */
       reclaimable_bytes: number;
       /** Remote Torrent Id */
@@ -10869,6 +10925,7 @@ export interface operations {
         zero_only?: boolean;
         q?: string | null;
         site?: string | null;
+        origin?: 'all' | 'publish';
         page?: number;
         page_size?: number;
       };
@@ -11774,6 +11831,83 @@ export interface operations {
       };
     };
   };
+  get_item_derived_api_v1_publish_items__item_id__derived_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  save_item_override_api_v1_publish_items__item_id__override_put: {
+    parameters: {
+      query?: never;
+      header?: {
+        'X-CSRF-Token'?: string | null;
+      };
+      path: {
+        item_id: string;
+      };
+      cookie?: {
+        packbreaker_session?: string | null;
+        packbreaker_csrf?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ItemOverrideRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
   re_add_seed_api_v1_publish_items__item_id__re_add_seed_post: {
     parameters: {
       query?: never;
@@ -12169,48 +12303,6 @@ export interface operations {
       };
     };
     requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['HTTPValidationError'];
-        };
-      };
-    };
-  };
-  set_site_publish_api_v1_publish_sites__site_id__setting_put: {
-    parameters: {
-      query?: never;
-      header?: {
-        'X-CSRF-Token'?: string | null;
-      };
-      path: {
-        site_id: string;
-      };
-      cookie?: {
-        packbreaker_session?: string | null;
-        packbreaker_csrf?: string | null;
-      };
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['SitePublishSettingRequest'];
-      };
-    };
     responses: {
       /** @description Successful Response */
       200: {

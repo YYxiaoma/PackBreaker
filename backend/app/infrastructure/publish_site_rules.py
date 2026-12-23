@@ -305,7 +305,25 @@ def _normalize_video_codec(config: SitePublishConfig | None, raw: str) -> str:
 
 
 def _normalize_audio_codec(config: SitePublishConfig | None, raw: str) -> str:
-    return _normalize_with(config, "audio_codec", raw, "audio.", _AUDIO_ALIASES)
+    normalized = _normalize_with(config, "audio_codec", raw, "audio.", _AUDIO_ALIASES)
+    if normalized:
+        return normalized
+    # 标题/MediaInfo 解析出的展示值可能带声道、Atmos 与音轨数，
+    # 例如 "DTS 5.1 7Audios"、"DDP 5.1 Atmos"，按最长编码别名回退匹配。
+    compact = _compact(raw)
+    if not compact:
+        return ""
+    if "atmos" in compact:
+        if "truehd" in compact or "dolbytruehd" in compact:
+            return "audio.truehd_atmos"
+        if any(token in compact for token in ("ddp", "eac3", "dd+")):
+            return "audio.ddp_atmos"
+    for alias, target in sorted(
+        _AUDIO_ALIASES.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        if alias and compact.startswith(alias):
+            return target
+    return ""
 
 
 def _normalize_source(config: SitePublishConfig | None, raw: str) -> str:

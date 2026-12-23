@@ -17,6 +17,7 @@ def _client(
     *,
     cookie: str = "api_key=secret",
     form_fields: dict[str, str] | None = None,
+    idempotency_key: str | None = None,
 ) -> CustomPublishClient:
     spec = spec_for_code(code)
     assert spec is not None
@@ -28,6 +29,7 @@ def _client(
         form_fields=form_fields
         or {"name": "标题", "descr": "正文", "type": "movies", "technical_info": "General"},
         transport=httpx2.MockTransport(handler),
+        idempotency_key=idempotency_key,
     )
 
 
@@ -182,6 +184,7 @@ def test_custom_sites_are_ready() -> None:
         spec = spec_for_code(code)
         assert spec is not None
         assert spec.adapter_ready is True
+        assert spec.live_verified is True
         assert spec.platform != "nexusphp"
 
 
@@ -231,3 +234,79 @@ async def test_custom_site_error_mapping(
         await _client(code, handler).submit_upload(**_kwargs())
     assert caught.value.code == expected_code
     assert caught.value.unknown_result is unknown_result
+
+
+@pytest.mark.asyncio
+async def test_post_read_timeout_is_unknown_result_without_retry() -> None:
+    calls = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx2.ReadTimeout("read timeout", request=request)
+
+    with pytest.raises(PublishSiteError) as caught:
+        await _client("MTEAM", handler).submit_upload(**_kwargs())
+    assert calls == 1
+    assert caught.value.code == "PUBLISH_SITE_UNKNOWN_RESULT"
+    assert caught.value.unknown_result is True
+
+
+@pytest.mark.asyncio
+async def test_post_connect_error_is_unreachable_without_retry() -> None:
+    calls = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx2.ConnectError("refused", request=request)
+
+    with pytest.raises(PublishSiteError) as caught:
+        await _client("MTEAM", handler).submit_upload(**_kwargs())
+    assert calls == 1
+    assert caught.value.code == "PUBLISH_SITE_UNREACHABLE"
+    assert caught.value.unknown_result is False
+
+
+@pytest.mark.asyncio
+async def test_rousi_and_colapt_reuse_stable_idempotency_key() -> None:
+    rousi_seen: list[httpx2.Request] = []
+    colapt_seen: list[httpx2.Request] = []
+
+    def rousi_handler(request: httpx2.Request) -> httpx2.Response:
+        rousi_seen.append(request)
+        if request.url.path == "/api/v1/session":
+            return httpx2.Response(200, json={"csrf_token": "csrf"})
+        return httpx2.Response(201, json={"id": 1})
+
+    def colapt_handler(request: httpx2.Request) -> httpx2.Response:
+        colapt_seen.append(request)
+        if request.url.path == "/api/v1/automation/torrents":
+            return httpx2.Response(201, json={"id": 1, "revision": 1})
+        return httpx2.Response(200, json={"id": 1, "detail_url": "https://colapt/t/1"})
+
+    for _ in range(2):
+        await _client(
+            "ROUSI_PRO", rousi_handler, idempotency_key="packbreaker-item-1"
+        ).submit_upload(**_kwargs())
+        await _client("COLAPT", colapt_handler, idempotency_key="packbreaker-item-1").submit_upload(
+            **_kwargs()
+        )
+    rousi_posts = [r for r in rousi_seen if r.url.path == "/api/v1/torrents"]
+    colapt_submits = [
+        r for r in colapt_seen if r.url.path == "/api/v1/automation/torrents/1/submit"
+    ]
+    assert {r.headers["Idempotency-Key"] for r in rousi_posts} == {"packbreaker-item-1"}
+    assert {r.headers["Idempotency-Key"] for r in colapt_submits} == {"packbreaker-item-1"}
+
+
+def test_nexus_submit_exception_classification() -> None:
+    from backend.app.infrastructure.adapters.publish_nexusphp import _exception_code
+
+    unknown = _exception_code(httpx2.ReadError("reset"), submitted=True)
+    assert unknown.code == "PUBLISH_SITE_UNKNOWN_RESULT"
+    assert unknown.unknown_result is True
+    unreachable = _exception_code(httpx2.ConnectError("refused"), submitted=True)
+    assert unreachable.code == "PUBLISH_SITE_UNREACHABLE"
+    get_timeout = _exception_code(httpx2.ReadTimeout("timeout"), submitted=False)
+    assert get_timeout.code == "PUBLISH_SITE_UNKNOWN_RESULT"

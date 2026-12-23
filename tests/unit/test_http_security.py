@@ -57,6 +57,7 @@ def test_frontend_index_csp_allows_only_same_origin_runtime_assets() -> None:
     assert "script-src 'self'" in csp
     assert "style-src 'self'" in csp
     assert "connect-src 'self'" in csp
+    assert "img-src 'self' data: https: http:;" in csp
     assert "object-src 'none'" in csp
     assert "'unsafe-inline'" not in csp
     assert "https://" not in csp

@@ -130,6 +130,12 @@ async function loadIssues(): Promise<void> {
   }
 }
 
+function changePageSize(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void loadIssues();
+}
+
 async function loadSettings(): Promise<void> {
   try {
     settings.value = await getSeedingHealthSettings();
@@ -482,10 +488,12 @@ onUnmounted(() => {
       <footer class="table-footer">
         <span>共 {{ total }} 条</span>
         <el-pagination
-          layout="prev, pager, next"
+          layout="sizes, prev, pager, next, jumper"
           :total="total"
           :page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
           :current-page="page"
+          @size-change="changePageSize"
           @current-change="
             (value: number) => {
               page = value;

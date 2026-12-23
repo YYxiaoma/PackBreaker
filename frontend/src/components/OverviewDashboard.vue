@@ -17,12 +17,17 @@ import {
   Zap,
 } from '@lucide/vue';
 import { getSystemHealth, type SystemHealth, type SystemHealthCheck } from '../api/system';
+import { getPublishCapabilities, getPublishStats, type PublishCapabilities } from '../api/publish';
+import { getCrossSeedSummary, type CrossSeedSummary } from '../api/crossSeeding';
 import OnboardingChecklist from './OnboardingChecklist.vue';
 import { useOnboardingStore } from '../stores/onboarding';
 
 const emit = defineEmits<{ navigate: [page: string] }>();
 const onboarding = useOnboardingStore();
 const health = ref<SystemHealth | null>(null);
+const publishCaps = ref<PublishCapabilities | null>(null);
+const publishStats = ref<Awaited<ReturnType<typeof getPublishStats>> | null>(null);
+const crossSeedSummary = ref<CrossSeedSummary | null>(null);
 const busy = ref(false);
 const loadError = ref('');
 let disposed = false;
@@ -131,22 +136,110 @@ const siteConnected = computed(() => metric('sites', 'connection_ok'));
 const downloaderPercent = computed(() => ratio(downloaderConnected.value, downloaderTotal.value));
 const sitePercent = computed(() => ratio(siteConnected.value, siteTotal.value));
 
+const publishCapabilityRows = computed<
+  Array<{ key: string; label: string; value: string; state: 'ok' | 'warning' | 'unavailable' }>
+>(() => {
+  const caps = publishCaps.value;
+  if (!caps) return [];
+  const media = caps.media;
+  const missing = [
+    !media.ffmpeg ? 'ffmpeg' : null,
+    !media.ffprobe ? 'ffprobe' : null,
+    !media.mediainfo ? 'mediainfo' : null,
+  ].filter((item): item is string => Boolean(item));
+  const decode = [media.zscale ? 'zscale' : null, media.libplacebo ? 'libplacebo' : null].filter(
+    (item): item is string => Boolean(item),
+  );
+  const imageHost = caps.image_host;
+  const imageConfigured =
+    imageHost.provider === 'pixhost'
+      ? Boolean(imageHost.pixhost_domain) || Boolean(imageHost.endpoint_configured)
+      : Boolean(imageHost.endpoint_configured) && Boolean(imageHost.auth_configured);
+  const ptgenNodes = caps.ptgen.enabled_nodes ?? [];
+  const ptgenReady = ptgenNodes.filter((node) => node.ready).length;
+  const ptgenValue = caps.ptgen.configured
+    ? ptgenNodes.length
+      ? `${ptgenReady}/${ptgenNodes.length} 节点可用`
+      : '已配置'
+    : '未配置';
+  return [
+    {
+      key: 'media',
+      label: '媒体工具',
+      value: media.ready
+        ? `就绪${decode.length ? ` · ${decode.join('/')}` : ''}`
+        : `缺少 ${missing.join('/') || '依赖'}`,
+      state: media.ready ? 'ok' : 'warning',
+    },
+    {
+      key: 'image-host',
+      label: '图床',
+      value: imageConfigured ? `${imageHost.provider} · 已配置` : `${imageHost.provider} · 未配置`,
+      state: imageConfigured ? 'ok' : 'warning',
+    },
+    {
+      key: 'ptgen',
+      label: 'PTGen',
+      value: ptgenValue,
+      state: caps.ptgen.configured
+        ? ptgenReady > 0 || !ptgenNodes.length
+          ? 'ok'
+          : 'warning'
+        : 'warning',
+    },
+    {
+      key: 'ai',
+      label: 'AI 自动修正',
+      value: !caps.ai.configured ? '未配置' : caps.ai.revise_enabled ? '已启用' : '已配置未启用',
+      state: caps.ai.configured && caps.ai.revise_enabled ? 'ok' : 'warning',
+    },
+  ];
+});
+
+const publishCapabilityReadyCount = computed(
+  () => publishCapabilityRows.value.filter((row) => row.state === 'ok').length,
+);
+const publishCapabilitySummary = computed(() => {
+  if (!publishCaps.value) return '暂无数据';
+  const rows = publishCapabilityRows.value;
+  if (!rows.length) return '—';
+  return `${publishCapabilityReadyCount.value} / ${rows.length} 项就绪`;
+});
+const publishTodoTotal = computed<number | null>(() => {
+  const todo = publishStats.value?.todo;
+  if (!todo) return null;
+  return todo.pending_review + todo.needs_manual + todo.publishing;
+});
+const crossSeedFailedSkipped = computed<number | null>(() => {
+  const summary = crossSeedSummary.value;
+  return summary ? summary.failed_today + summary.skipped_today : null;
+});
+
 async function refresh(): Promise<void> {
   if (busy.value || disposed) return;
   const currentId = ++requestId;
   busy.value = true;
   try {
-    const next = await getSystemHealth();
+    const [healthResult, statsResult, capsResult, crossSeedResult] = await Promise.allSettled([
+      getSystemHealth(),
+      getPublishStats(),
+      getPublishCapabilities(),
+      getCrossSeedSummary(),
+    ]);
     if (disposed || currentId !== requestId) return;
-    health.value = next;
+    publishStats.value = statsResult.status === 'fulfilled' ? statsResult.value : null;
+    publishCaps.value = capsResult.status === 'fulfilled' ? capsResult.value : null;
+    crossSeedSummary.value = crossSeedResult.status === 'fulfilled' ? crossSeedResult.value : null;
+    if (healthResult.status === 'rejected') {
+      loadError.value = health.value
+        ? '本次刷新失败，以下为上次成功获取的数据'
+        : '系统状态暂不可用，请检查网络或稍后重试';
+      return;
+    }
+    health.value = healthResult.value;
     loadError.value = '';
     // 随总览轮询/手动刷新一起刷新上手清单，也让首次拉取失败后能自愈。
     if (!onboarding.loading) void onboarding.load();
-  } catch {
-    if (disposed || currentId !== requestId) return;
-    loadError.value = health.value
-      ? '本次刷新失败，以下为上次成功获取的数据'
-      : '系统状态暂不可用，请检查网络或稍后重试';
   } finally {
     if (!disposed && currentId === requestId) busy.value = false;
   }
@@ -312,6 +405,93 @@ onUnmounted(() => {
           </p>
         </details>
       </article>
+      <article class="overview-card business-card">
+        <div class="business-heading">
+          <h2>辅种任务</h2>
+          <span>累计 {{ crossSeedSummary?.run_count ?? '—' }} 次执行</span>
+        </div>
+        <dl class="business-numbers">
+          <div>
+            <dt>可辅种源种子</dt>
+            <dd>{{ crossSeedSummary?.source_count ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>今日成功</dt>
+            <dd class="business-success">{{ crossSeedSummary?.success_today ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>失败 / 跳过</dt>
+            <dd class="business-failure">{{ crossSeedFailedSkipped ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>目标站点覆盖</dt>
+            <dd>{{ crossSeedSummary?.site_count ?? '—' }}</dd>
+          </div>
+        </dl>
+        <div class="business-footer">
+          <span
+            >今日命中候选 {{ crossSeedSummary?.candidate_count ?? '—' }} · 自动批准
+            {{ crossSeedSummary ? (crossSeedSummary.auto_approved ? '开启' : '关闭') : '—' }}</span
+          >
+          <button
+            type="button"
+            class="business-link"
+            @click="emit('navigate', '任务中心/辅种任务')"
+          >
+            查看辅种任务 <ArrowRight :size="14" />
+          </button>
+        </div>
+        <details class="business-definition">
+          <summary>统计口径</summary>
+          <p>
+            可辅种源种子为当前已入库的下载器扫描结果；今日成功、失败/跳过与命中候选按当天记录统计；目标站点覆盖为全部辅种计划任务所选站点的并集。
+          </p>
+        </details>
+      </article>
+      <article class="overview-card business-card">
+        <div class="business-heading">
+          <h2>发种任务</h2>
+          <span>当前待处理 {{ publishTodoTotal ?? '—' }} 项</span>
+        </div>
+        <dl class="business-numbers">
+          <div>
+            <dt>待审核</dt>
+            <dd>{{ publishStats?.todo?.pending_review ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>待人工</dt>
+            <dd class="business-attention">{{ publishStats?.todo?.needs_manual ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>发布中</dt>
+            <dd>{{ publishStats?.todo?.publishing ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>今日失败</dt>
+            <dd class="business-failure">{{ publishStats?.todo?.failed_today ?? '—' }}</dd>
+          </div>
+        </dl>
+        <div class="business-footer">
+          <span
+            >累计成功 {{ publishStats?.total_success ?? '—' }} · 已有
+            {{ publishStats?.total_existing ?? '—' }} · 累计失败
+            {{ publishStats?.total_failed ?? '—' }}</span
+          >
+          <button
+            type="button"
+            class="business-link"
+            @click="emit('navigate', '任务中心/发种任务')"
+          >
+            查看发种任务 <ArrowRight :size="14" />
+          </button>
+        </div>
+        <details class="business-definition">
+          <summary>统计口径</summary>
+          <p>
+            按目标站点条目聚合；待审核、待人工、发布中为当前状态，今日失败按最近更新时间落在当天统计；成功包含已提交与已进入做种，已有种子不计入成功或失败。
+          </p>
+        </details>
+      </article>
     </section>
 
     <section class="overview-monitor-grid" aria-label="系统资源与连接状态">
@@ -342,6 +522,39 @@ onUnmounted(() => {
             <span>数据库</span><b :class="dotClass('runtime')">{{ status('runtime') }}</b>
           </div>
         </div>
+        <small class="footnote">基于后台最近一次健康检查结果 · 每 30 秒刷新</small>
+      </article>
+
+      <article class="overview-card monitor-card">
+        <div class="monitor-heading">
+          <span class="metric-icon blue"><ShieldCheck :size="24" /></span>
+          <div>
+            <h2>发种能力</h2>
+            <strong
+              :class="
+                publishCapabilityRows.length &&
+                publishCapabilityReadyCount === publishCapabilityRows.length
+                  ? 'healthy'
+                  : 'attention'
+              "
+              >{{ publishCapabilitySummary }}</strong
+            >
+          </div>
+        </div>
+        <div class="service-list capability-list" aria-label="发种能力明细">
+          <div v-if="!publishCapabilityRows.length" class="unavailable">
+            <span>能力数据</span><b class="unavailable">暂无数据</b>
+          </div>
+          <div
+            v-for="capability in publishCapabilityRows"
+            :key="capability.key"
+            :class="capability.state"
+          >
+            <span>{{ capability.label }}</span>
+            <b :class="capability.state">{{ capability.value }}</b>
+          </div>
+        </div>
+        <small class="footnote">按当前配置评估 · 不替代站点真实提交校验</small>
       </article>
 
       <article class="overview-card monitor-card">
@@ -562,7 +775,7 @@ onUnmounted(() => {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .overview-monitor-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 .overview-card {
   border: 1px solid var(--line);
@@ -716,6 +929,44 @@ button.kpi-card:hover {
 .service-list b.blocked {
   color: #d24b52;
 }
+.capability-list {
+  background: rgba(51, 132, 240, 0.06);
+}
+.capability-list > div span::before {
+  background: #3384f0;
+}
+.capability-list > div.warning span::before,
+.capability-list > div.unavailable span::before {
+  background: #d7a25e;
+}
+.capability-list b {
+  text-align: right;
+}
+.business-heading,
+.business-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.business-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 12px;
+}
+.business-link:hover {
+  text-decoration: underline;
+}
+.business-attention {
+  color: #c47a20;
+}
 .bar-row {
   display: flex;
   align-items: center;
@@ -851,6 +1102,9 @@ button.kpi-card:hover {
 :global(.dark) .service-list {
   background: rgba(52, 194, 119, 0.08);
 }
+:global(.dark) .capability-list {
+  background: rgba(51, 132, 240, 0.1);
+}
 :global(.dark) .progress {
   background: #334055;
 }
@@ -978,10 +1232,13 @@ button.kpi-card:hover {
 .overview-business-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 16px;
 }
 .business-card {
   padding: 22px;
+  display: flex;
+  flex-direction: column;
 }
 .business-heading,
 .business-footer {
@@ -1032,6 +1289,7 @@ button.kpi-card:hover {
 .business-footer {
   border-top: 1px solid var(--line);
   padding-top: 12px;
+  margin-top: auto;
 }
 .business-definition {
   margin-top: 12px;
@@ -1050,9 +1308,6 @@ button.kpi-card:hover {
   font-weight: 400;
 }
 @media (min-width: 2000px) {
-  .overview-monitor-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
   .monitor-card {
     padding: 20px;
   }

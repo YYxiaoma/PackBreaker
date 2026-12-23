@@ -3187,6 +3187,7 @@ class PublishItem(Base):
     source_revision: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
     override_fields: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     derived_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    approved_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     remote_torrent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     remote_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     downloader_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

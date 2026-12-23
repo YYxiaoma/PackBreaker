@@ -198,6 +198,12 @@ function changePage(next: number): void {
   void load();
 }
 
+function changePageSize(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void load();
+}
+
 function closeDetail(): void {
   stopDetailPolling();
   detailVisible.value = false;
@@ -325,11 +331,13 @@ onBeforeUnmount(() => {
       <div class="pager">
         <span class="hint">共 {{ total }} 条</span>
         <el-pagination
-          layout="prev, pager, next"
+          layout="sizes, prev, pager, next, jumper"
           :current-page="page"
           :page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
           :total="total"
           :pager-count="5"
+          @size-change="changePageSize"
           @current-change="changePage"
         />
         <span class="hint">第 {{ page }} / {{ pageCount }} 页</span>
@@ -518,6 +526,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
 }
 .block-title {
   display: block;

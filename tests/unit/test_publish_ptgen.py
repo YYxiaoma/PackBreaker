@@ -28,6 +28,7 @@ from backend.app.infrastructure.publish_ptgen import (
     resolve_nodes,
     sanitize_url,
     search_douban_link,
+    search_douban_result,
     unmask_metadata_settings,
     validate_metadata_config,
 )
@@ -410,6 +411,33 @@ def test_search_douban_link_matches_year() -> None:
     assert compose_description("", "说明") == "说明"
 
 
+def test_search_douban_link_falls_back_to_bracket_chinese_title() -> None:
+    queries: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        query = request.url.params.get("q", "")
+        queries.append(query)
+        if query != "欢迎来龙餐馆":
+            return httpx2.Response(
+                200,
+                json=[{"id": "35811064", "title": "欢迎来龙餐馆", "year": "2026"}],
+            )
+        return httpx2.Response(
+            200,
+            json=[{"id": "35811064", "title": "欢迎来龙餐馆", "year": "2026"}],
+        )
+
+    link = asyncio.run(
+        search_douban_link(
+            "[欢迎来龙餐馆].Once.Upon.a.Time.in.the.Middle.East.2026.2160p.WEB-DL",
+            year="2026",
+            transport=httpx2.MockTransport(handler),
+        )
+    )
+    assert link == "https://movie.douban.com/subject/35811064/"
+    assert queries == ["Once Upon a Time in the Middle East", "欢迎来龙餐馆"]
+
+
 def test_check_ptgen_nodes_reports_status_and_masks_tokens() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         if "cspt.top" in str(request.url):
@@ -467,3 +495,126 @@ def test_resolve_nodes_respects_order_and_unknown_ids() -> None:
     homeqian = nodes[0]
     url, reason = build_node_url(homeqian, "https://movie.douban.com/subject/123/", {}, {})
     assert url.startswith("https://ptgen.homeqian.top/?url=") and reason == ""
+
+
+def test_clean_search_title_strips_season_episode_tokens() -> None:
+    assert clean_search_title("Show.Name.S01E03.2024.1080p.WEB-DL.x265-GROUP") == "Show Name"
+
+
+def test_search_douban_html_fallback_handles_english_title_and_poster() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "movie.douban.com":
+            return httpx2.Response(200, json=[])
+        assert request.url.host == "search.douban.com"
+        payload = {
+            "items": [
+                {
+                    "id": "25801066",
+                    "title": "西游伏妖篇\u200e (2017)",
+                    "abstract_2": "周星驰 徐克",
+                    "cover_url": "https://img.example/journey.jpg",
+                },
+                {"id": "999", "title": "其他电影 (2018)"},
+            ]
+        }
+        return httpx2.Response(
+            200,
+            text=f"<script>window.__DATA__ = {json.dumps(payload)};</script>",
+        )
+
+    result = asyncio.run(
+        search_douban_result(
+            "Journey.to.West.Demons.Strike.Back.2017.1080p.BluRay.x265",
+            year="2017",
+            transport=httpx2.MockTransport(handler),
+        )
+    )
+    assert result.link == "https://movie.douban.com/subject/25801066/"
+    assert result.title == "西游伏妖篇"
+    assert result.poster_url == "https://img.example/journey.jpg"
+
+
+def test_search_douban_html_fallback_accepts_imdb_query_first_hit() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "movie.douban.com":
+            return httpx2.Response(200, json=[])
+        assert request.url.host == "search.douban.com"
+        payload = {"items": [{"id": "25801066", "title": "西游伏妖篇 (2017)"}]}
+        return httpx2.Response(
+            200,
+            text=f"<script>window.__DATA__ = {json.dumps(payload)};</script>",
+        )
+
+    result = asyncio.run(
+        search_douban_result(
+            "tt5273624",
+            transport=httpx2.MockTransport(handler),
+        )
+    )
+    assert result.link == "https://movie.douban.com/subject/25801066/"
+
+
+def test_fetch_metadata_resolves_imdb_to_douban_with_poster_fallback() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        host = request.url.host
+        if host == "movie.douban.com":
+            assert request.url.params.get("q") == "tt5273624"
+            return httpx2.Response(200, json=[])
+        if host == "search.douban.com":
+            assert request.url.params.get("search_text") == "tt5273624"
+            payload = {
+                "items": [
+                    {
+                        "id": "25801066",
+                        "title": "西游伏妖篇 (2017)",
+                        "cover_url": "https://img.example/journey.jpg",
+                    }
+                ]
+            }
+            return httpx2.Response(
+                200,
+                text=f"<script>window.__DATA__ = {json.dumps(payload)};</script>",
+            )
+        assert host == "mypt.example.com"
+        assert "25801066" in str(request.url)
+        return httpx2.Response(
+            200,
+            json={
+                "format": "❁ 片　　名:　西游伏妖篇\n❁ 年　　代:　2017",
+                "douban": "https://movie.douban.com/subject/25801066/",
+            },
+        )
+
+    cfg = _cfg(
+        max_retries=0,
+        nodes=[
+            {"id": "mypt", "enabled": True},
+            {"id": "cspt", "enabled": False},
+            {"id": "doubaninfo", "enabled": False},
+            {"id": "ptnexus_workers", "enabled": False},
+            {"id": "tju", "enabled": False},
+            {"id": "homeqian", "enabled": False},
+            {"id": "iyuu", "enabled": False},
+        ],
+        custom_nodes=[
+            {
+                "id": "mypt",
+                "name": "我的节点",
+                "url_template": "https://mypt.example.com/q?url={url}",
+                "enabled": True,
+            }
+        ],
+    )
+    result = asyncio.run(
+        fetch_metadata(
+            "Journey to West Demons Strike Back 2017 1080p Blu-ray",
+            links={"imdb": "https://www.imdb.com/title/tt5273624/"},
+            metadata_cfg=cfg,
+            source_text="Journey.to.West.Demons.Strike.Back.2017",
+            transport=httpx2.MockTransport(handler),
+        )
+    )
+    assert result.status == "OK"
+    assert result.links["douban"] == "https://movie.douban.com/subject/25801066/"
+    assert result.poster_url == "https://img.example/journey.jpg"
+    assert "西游伏妖篇" in result.intro

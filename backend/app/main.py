@@ -211,10 +211,22 @@ def _should_log_http_request(method: str, path: str, status_code: int, duration_
     )
 
 
+_DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
 def _attach_frontend(app: FastAPI, settings: AppSettings) -> None:
     frontend_dir = settings.frontend_dir
     if frontend_dir is None:
-        return
+        # 开发环境常直接用 `python -m backend.app.server` 启动，未必设置
+        # PACKBREAKER_FRONTEND_DIR；仓库内已有构建产物时自动挂载，避免首页 404。
+        if (
+            _DEFAULT_FRONTEND_DIR.is_dir()
+            and (_DEFAULT_FRONTEND_DIR / "index.html").is_file()
+            and (_DEFAULT_FRONTEND_DIR / "assets").is_dir()
+        ):
+            frontend_dir = _DEFAULT_FRONTEND_DIR
+        else:
+            return
 
     index_path = frontend_dir / "index.html"
     assets_dir = frontend_dir / "assets"
@@ -353,8 +365,11 @@ def create_app(
             resolved_runtime.session_factory,
             secret_store,
             data_root=resolved_settings.data_dir,
+            config_root=resolved_settings.config_dir,
             downloader_service=downloader_service,
             ai_agent_service=ai_agent_service,
+            path_scope=path_scope,
+            local_media_roots=resolved_settings.publish_local_root_list,
         )
         app.state.publish_service = publish_service
         site_assets_service = SiteAssetsService(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { toApiProblem } from '../../api/client';
 import {
@@ -11,7 +11,7 @@ import {
   type PublishTaskSummary,
   type PublishTaskType,
 } from '../../api/publish';
-import PublishCreateDrawer from './PublishCreateDrawer.vue';
+import PublishCreateDialog from './PublishCreateDialog.vue';
 import PublishQueueDialog from './PublishQueueDialog.vue';
 import PublishReviewPage from './PublishReviewPage.vue';
 
@@ -33,13 +33,6 @@ const queueTaskId = ref('');
 const queueTaskTitle = ref('');
 const reviewTaskId = ref('');
 let timer: number | undefined;
-
-const typeTabs = computed(() => [
-  { value: '', label: '全部', count: total.value },
-  { value: 'ONE_SEED_MULTI_SITE', label: '一种多站' },
-  { value: 'MULTI_SEED_ONE_SITE', label: '一站多种' },
-  { value: 'LOCAL_MEDIA_MULTI_SITE', label: '自制发种' },
-]);
 
 const TYPE_LABEL: Record<string, string> = {
   ONE_SEED_MULTI_SITE: '一种多站',
@@ -108,12 +101,6 @@ function sourceSummary(task: PublishTaskSummary): string {
   return first.name;
 }
 
-function sourceSub(task: PublishTaskSummary): string {
-  if (task.type === 'MULTI_SEED_ONE_SITE') return '已发布种子';
-  if (task.type === 'LOCAL_MEDIA_MULTI_SITE') return '自制发种';
-  return task.source_count > 1 ? `${task.source_count} 个来源` : '已有种子';
-}
-
 async function loadSites(): Promise<void> {
   try {
     const catalog = await getPublishCatalog();
@@ -150,6 +137,17 @@ async function loadTasks(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+function applyFilters(): void {
+  page.value = 1;
+  void loadTasks();
+}
+
+function handlePageSizeChange(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void loadTasks();
 }
 
 function openCreate(type: PublishTaskType): void {
@@ -239,25 +237,6 @@ onUnmounted(() => {
           <h1 class="title">发种任务</h1>
           <p class="subtitle">把种子按站点规范发布到多个站点，发布后自动加种做种。</p>
         </div>
-        <el-dropdown trigger="click" @command="(cmd: PublishTaskType) => openCreate(cmd)">
-          <el-button type="primary">新建发种任务 ▾</el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="ONE_SEED_MULTI_SITE">
-                <div class="dd-title">一种多站</div>
-                <div class="dd-desc">1 个种子发到多个站点</div>
-              </el-dropdown-item>
-              <el-dropdown-item command="MULTI_SEED_ONE_SITE">
-                <div class="dd-title">一站多种</div>
-                <div class="dd-desc">把多个已发布种子转发到 1 个站点</div>
-              </el-dropdown-item>
-              <el-dropdown-item command="LOCAL_MEDIA_MULTI_SITE">
-                <div class="dd-title">自制发种</div>
-                <div class="dd-desc">本地影片制种后发多个站点</div>
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
       </header>
 
       <div class="publish-stats">
@@ -276,48 +255,45 @@ onUnmounted(() => {
       </div>
 
       <div class="filter-bar">
-        <div class="pill-group">
-          <button
-            v-for="tab in typeTabs"
-            :key="tab.value"
-            type="button"
-            class="pill"
-            :class="{ active: typeFilter === tab.value }"
-            @click="
-              typeFilter = tab.value as '' | PublishTaskType;
-              page = 1;
-              loadTasks();
-            "
-          >
-            {{ tab.label }}
-            <span v-if="tab.count && tab.value === ''" class="pill-count">{{ tab.count }}</span>
-          </button>
-        </div>
-        <div class="filter-right">
-          <el-select
-            v-model="statusFilter"
-            placeholder="全部状态"
-            clearable
-            size="default"
-            style="width: 150px"
-            @change="loadTasks"
-          >
-            <el-option
-              v-for="(label, key) in STATUS_LABEL"
-              :key="key"
-              :label="label"
-              :value="key"
-            />
-          </el-select>
-          <el-input
-            v-model="search"
-            placeholder="搜索种子名 / 站点"
-            clearable
-            style="width: 220px"
-            @keyup.enter="loadTasks"
-          />
-          <el-button @click="loadTasks">刷新</el-button>
-        </div>
+        <el-select
+          v-model="typeFilter"
+          placeholder="任务类型"
+          style="width: 150px"
+          @change="applyFilters"
+        >
+          <el-option label="全部类型" value="" />
+          <el-option label="一种多站" value="ONE_SEED_MULTI_SITE" />
+          <el-option label="一站多种" value="MULTI_SEED_ONE_SITE" />
+          <el-option label="自制发种" value="LOCAL_MEDIA_MULTI_SITE" />
+        </el-select>
+        <el-select
+          v-model="statusFilter"
+          placeholder="全部状态"
+          clearable
+          style="width: 150px"
+          @change="applyFilters"
+        >
+          <el-option v-for="(label, key) in STATUS_LABEL" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-input
+          v-model="search"
+          placeholder="搜索种子名 / 站点"
+          clearable
+          style="width: 220px"
+          @keyup.enter="applyFilters"
+          @clear="applyFilters"
+        />
+        <el-button :loading="loading" @click="loadTasks">刷新</el-button>
+        <el-dropdown trigger="click" @command="(cmd: PublishTaskType) => openCreate(cmd)">
+          <el-button type="primary">发种 ▾</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="ONE_SEED_MULTI_SITE">一种多站</el-dropdown-item>
+              <el-dropdown-item command="MULTI_SEED_ONE_SITE">一站多种</el-dropdown-item>
+              <el-dropdown-item command="LOCAL_MEDIA_MULTI_SITE">自制发种</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
       <el-alert
@@ -359,7 +335,7 @@ onUnmounted(() => {
           </button>
         </div>
         <p class="prereq">
-          前置条件：已连接下载器 · 已启用发种的站点 · （自制或本地做种时）本地影片数据
+          前置条件：已连接下载器 · 已启用且支持发种的站点 · （自制或本地做种时）本地影片数据
         </p>
       </div>
 
@@ -384,7 +360,6 @@ onUnmounted(() => {
               </td>
               <td>
                 <div class="source-name">{{ sourceSummary(task) }}</div>
-                <div class="source-sub">{{ sourceSub(task) }}</div>
               </td>
               <td>
                 <div class="site-chips">
@@ -434,16 +409,18 @@ onUnmounted(() => {
           <el-pagination
             v-model:current-page="page"
             :page-size="pageSize"
+            :page-sizes="[10, 20, 50, 100]"
             :total="total"
-            layout="prev, pager, next"
+            layout="sizes, prev, pager, next, jumper"
             background
+            @size-change="handlePageSizeChange"
             @current-change="loadTasks"
           />
         </footer>
       </div>
     </template>
 
-    <PublishCreateDrawer
+    <PublishCreateDialog
       v-model="createVisible"
       :default-type="createType"
       :sites="catalogSites"
@@ -484,37 +461,29 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: 13px;
 }
-.dd-title {
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.4;
-}
-.dd-desc {
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.4;
-}
 .publish-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  margin: 14px 0 4px;
 }
 .publish-stat {
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 14px;
+  border: 1px solid var(--border, #d8dde6);
+  border-radius: 6px;
+  padding: 14px 14px;
+  min-height: 72px;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 6px;
+  background: #ffffff;
 }
 .publish-stat span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .publish-stat strong {
-  font-size: 18px;
+  font-size: 24px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 .publish-stat strong.tone-danger {
@@ -522,38 +491,10 @@ onUnmounted(() => {
 }
 .filter-bar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.pill-group {
-  display: flex;
   gap: 8px;
   flex-wrap: wrap;
-}
-.pill {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.pill.active {
-  background: var(--blue);
-  border-color: var(--blue);
-  color: #fff;
-}
-.pill-count {
-  margin-left: 4px;
-  opacity: 0.8;
-}
-.filter-right {
-  display: flex;
-  gap: 8px;
-  align-items: center;
 }
 .panel-card {
   background: var(--surface);
@@ -672,11 +613,6 @@ onUnmounted(() => {
   line-height: 1.5;
   word-break: break-word;
 }
-.source-sub {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .site-chips {
   display: flex;
   flex-wrap: wrap;
@@ -732,10 +668,17 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
   padding-top: 12px;
 }
 .block-gap {
   margin-bottom: 4px;
+}
+@media (max-width: 1200px) {
+  .publish-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 900px) {
   .entry-grid {

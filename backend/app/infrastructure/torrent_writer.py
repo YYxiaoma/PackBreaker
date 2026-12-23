@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,11 +18,14 @@ BLOCK_SIZE = 16384
 _KIB = 1024
 _MIB = 1024 * 1024
 _GIB = 1024 * 1024 * 1024
-_READ_CHUNK = 4 * _MIB
+_READ_CHUNK = 8 * _MIB
+_LARGE_FILE_HINT_BYTES = 64 * _MIB
 
 
 class TorrentWriteError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, code: str = "TORRENT_BUILD_IO_ERROR") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def bencode(value: object) -> bytes:
@@ -111,10 +116,11 @@ def _decode_at(data: bytes, offset: int, depth: int, max_depth: int) -> tuple[ob
 def _merkle_root(hashes: list[bytes]) -> bytes:
     if not hashes:
         return b"\x00" * 32
-    level = list(hashes)
+    target = 1
+    while target < len(hashes):
+        target <<= 1
+    level = list(hashes) + [b"\x00" * 32] * (target - len(hashes))
     while len(level) > 1:
-        if len(level) % 2 == 1:
-            level.append(b"\x00" * 32)
         level = [
             hashlib.sha256(level[index] + level[index + 1]).digest()
             for index in range(0, len(level), 2)
@@ -373,7 +379,13 @@ def build_torrent(
         path = (root / relative).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             raise TorrentWriteError(f"文件不存在或越界：{raw_relative}")
-        entries.append((relative, path, path.stat().st_size))
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            raise TorrentWriteError(
+                f"无法读取文件状态：{raw_relative}（{exc}）", code="TORRENT_BUILD_IO_ERROR"
+            ) from exc
+        entries.append((relative, path, size))
     total_real = sum(size for _, _, size in entries)
     if total_real < 0:
         raise TorrentWriteError("文件大小非法")
@@ -474,30 +486,45 @@ def build_torrent(
         layer_hashes = bytearray()
         bytes_written = 0
         remaining = size
-        with path.open("rb") as handle:
-            while remaining > 0:
-                chunk = handle.read(min(_READ_CHUNK, remaining))
-                if not chunk:
-                    raise TorrentWriteError(f"文件在读取期间被截断：{relative}")
-                remaining -= len(chunk)
-                bytes_written += len(chunk)
-                processed += len(chunk)
-                if want_v1:
-                    feed_v1(chunk)
-                if want_v2:
-                    view = memoryview(chunk)
-                    for offset in range(0, len(chunk), BLOCK_SIZE):
-                        block = bytes(view[offset : offset + BLOCK_SIZE])
-                        digest = hashlib.sha256(block).digest()
-                        file_blocks.append(digest)
-                        piece_blocks.append(digest)
-                        if len(piece_blocks) == blocks_per_piece:
-                            layer_hashes.extend(_merkle_root(piece_blocks))
-                            piece_blocks.clear()
-                if progress is not None:
-                    progress(processed, total_real)
+        try:
+            with path.open("rb") as handle:
+                if size >= _LARGE_FILE_HINT_BYTES and hasattr(os, "posix_fadvise"):
+                    with contextlib.suppress(OSError):
+                        os.posix_fadvise(handle.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+                while remaining > 0:
+                    chunk = handle.read(min(_READ_CHUNK, remaining))
+                    if not chunk:
+                        raise TorrentWriteError(
+                            f"文件在读取期间被截断：{relative}",
+                            code="TORRENT_BUILD_SOURCE_CHANGED",
+                        )
+                    remaining -= len(chunk)
+                    bytes_written += len(chunk)
+                    processed += len(chunk)
+                    if want_v1:
+                        feed_v1(chunk)
+                    if want_v2:
+                        view = memoryview(chunk)
+                        for offset in range(0, len(chunk), BLOCK_SIZE):
+                            block = bytes(view[offset : offset + BLOCK_SIZE])
+                            digest = hashlib.sha256(block).digest()
+                            file_blocks.append(digest)
+                            piece_blocks.append(digest)
+                            if len(piece_blocks) == blocks_per_piece:
+                                layer_hashes.extend(_merkle_root(piece_blocks))
+                                piece_blocks.clear()
+                    if progress is not None:
+                        progress(processed, total_real)
+        except TorrentWriteError:
+            raise
+        except OSError as exc:
+            raise TorrentWriteError(
+                f"读取文件失败：{relative}（{exc}）", code="TORRENT_BUILD_IO_ERROR"
+            ) from exc
         if bytes_written != size:
-            raise TorrentWriteError(f"文件大小与扫描时不一致：{relative}")
+            raise TorrentWriteError(
+                f"文件大小与扫描时不一致：{relative}", code="TORRENT_BUILD_SOURCE_CHANGED"
+            )
         completed_files = file_index + 1
         if want_v2:
             if piece_blocks:

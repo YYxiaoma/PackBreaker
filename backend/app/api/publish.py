@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -110,10 +109,6 @@ class BatchApproveRequest(BaseModel):
     skip_dupe: bool = False
 
 
-class SitePublishSettingRequest(BaseModel):
-    enabled: bool
-
-
 class InspectLocalRequest(BaseModel):
     path: str
 
@@ -132,6 +127,11 @@ class ResolveManualRequest(BaseModel):
 
 
 class ScreenshotsRegenerateRequest(BaseModel):
+    revision: int | None = None
+
+
+class ItemOverrideRequest(BaseModel):
+    fields: dict[str, Any] = Field(default_factory=dict)
     revision: int | None = None
 
 
@@ -231,14 +231,18 @@ async def test_image_host(
 
 
 @router.get("/sources/candidates")
-def source_candidates(
+async def source_candidates(
     request: Request,
     _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
     kind: str = Query("seeding"),
     site_id: str | None = None,
     query: str | None = None,
 ) -> dict[str, Any]:
-    items = _service(request).source_candidates(kind, site_id=site_id, query=query)
+    service = _service(request)
+    if kind.strip().lower() == "site":
+        items = await service.source_site_candidates(site_id, query)
+    else:
+        items = service.source_candidates(kind, site_id=site_id, query=query)
     return {"items": items}
 
 
@@ -248,48 +252,7 @@ def inspect_local(
     payload: InspectLocalRequest,
     _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
 ) -> dict[str, Any]:
-    del request
-    raw = payload.path.strip()
-    if not raw:
-        raise _bad_request("请输入本地影片路径")
-    path = Path(raw)
-    if not path.exists():
-        return {
-            "exists": False,
-            "path": str(path),
-            "message": "路径不存在或不可访问",
-        }
-    if path.is_file():
-        files = [path]
-        root = path.parent
-    else:
-        root = path
-        files = sorted(item for item in root.rglob("*") if item.is_file())
-    video_files = [
-        item
-        for item in files
-        if item.suffix.lower()
-        in {".mkv", ".mp4", ".ts", ".m2ts", ".avi", ".mov", ".m4v", ".webm", ".mpg", ".mpeg"}
-    ]
-    total = sum(item.stat().st_size for item in files)
-    existing_torrents = [str(item) for item in root.glob("*.torrent")] + (
-        [str(item) for item in root.parent.glob("*.torrent")] if path.is_file() else []
-    )
-    from backend.app.infrastructure.publish_media import guess_title
-
-    primary = max(video_files, key=lambda item: item.stat().st_size) if video_files else None
-    ignored_sample = [str(item.name) for item in files if "sample" in item.name.lower()]
-    return {
-        "exists": True,
-        "path": str(path),
-        "is_directory": path.is_dir(),
-        "file_count": len(files),
-        "total_bytes": total,
-        "primary_video": primary.name if primary else None,
-        "ignored_samples": ignored_sample,
-        "existing_torrents": existing_torrents[:5],
-        "title_guess": guess_title(primary.name if primary else path.name),
-    }
+    return _service(request).inspect_local_path(payload.path)
 
 
 @router.post("/sources/resolve-local")
@@ -517,6 +480,25 @@ def approve_task(
     )
 
 
+@router.get("/items/{item_id}/derived")
+def get_item_derived(
+    request: Request,
+    item_id: str,
+    _principal: Annotated[AccessPrincipal, Depends(READ_ACCESS)],
+) -> dict[str, Any]:
+    return _service(request).get_item_derived(item_id)
+
+
+@router.put("/items/{item_id}/override")
+def save_item_override(
+    request: Request,
+    item_id: str,
+    payload: ItemOverrideRequest,
+    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
+) -> dict[str, Any]:
+    return _service(request).save_item_override(item_id, payload.fields, revision=payload.revision)
+
+
 @router.post("/items/{item_id}/review")
 def review_item(
     request: Request,
@@ -579,13 +561,3 @@ def cancel_queue_entry(
     _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
 ) -> dict[str, Any]:
     return _service(request).cancel_queue_entry(entry_id)
-
-
-@router.put("/sites/{site_id}/setting")
-def set_site_publish(
-    request: Request,
-    site_id: str,
-    payload: SitePublishSettingRequest,
-    _principal: Annotated[AccessPrincipal, Depends(WRITE_ACCESS)],
-) -> dict[str, Any]:
-    return _service(request).set_site_publish(site_id, enabled=payload.enabled)

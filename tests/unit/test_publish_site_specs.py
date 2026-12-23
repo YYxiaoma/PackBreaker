@@ -25,8 +25,6 @@ from backend.app.infrastructure.publish_sites import (
     spec_for_code,
 )
 
-NOT_READY_CODES: set[str] = set()
-
 
 def _draft(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
@@ -59,7 +57,19 @@ def test_catalog_loads_all_ptnexus_site_configs() -> None:
     # xyg 是 xingyunge 的历史重复配置，按 xingyunge 主配置收敛
     assert mapped == codes - {"xyg"}
     not_ready = {spec.code for spec in specs if not spec.adapter_ready}
-    assert not_ready == NOT_READY_CODES
+    unconfigured = {spec.code for spec in specs if spec.config is None}
+    assert len(unconfigured) == 60
+    assert not_ready == unconfigured
+    live_verified = {spec.code for spec in specs if spec.live_verified}
+    assert live_verified == {
+        "MTEAM",
+        "ROUSI_PRO",
+        "HXPT",
+        "COLAPT",
+        "YEMAPT",
+        "ZHUQUE",
+        "TJUPT",
+    }
     configured_ready = [spec for spec in specs if spec.config_code and spec.adapter_ready]
     assert len(configured_ready) == 79
     for spec in configured_ready:

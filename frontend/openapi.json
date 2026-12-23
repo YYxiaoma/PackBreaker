@@ -5164,6 +5164,28 @@
         "title": "IssueActionResultResponse",
         "type": "object"
       },
+      "ItemOverrideRequest": {
+        "properties": {
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "title": "ItemOverrideRequest",
+        "type": "object"
+      },
       "LoginRequest": {
         "properties": {
           "password": {
@@ -6796,7 +6818,8 @@
       "PublishReviewDecision": {
         "enum": [
           "APPROVE",
-          "REJECT"
+          "REJECT",
+          "CANCEL"
         ],
         "title": "PublishReviewDecision",
         "type": "string"
@@ -9128,19 +9151,6 @@
           }
         },
         "title": "SiteProxyPatchInput",
-        "type": "object"
-      },
-      "SitePublishSettingRequest": {
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "SitePublishSettingRequest",
         "type": "object"
       },
       "SiteSeedingItemResponse": {
@@ -13114,6 +13124,36 @@
             "title": "Observed Torrents",
             "type": "integer"
           },
+          "publish_avg_daily_upload_bytes": {
+            "default": 0,
+            "title": "Publish Avg Daily Upload Bytes",
+            "type": "integer"
+          },
+          "publish_observed_torrents": {
+            "default": 0,
+            "title": "Publish Observed Torrents",
+            "type": "integer"
+          },
+          "publish_published_count": {
+            "default": 0,
+            "title": "Publish Published Count",
+            "type": "integer"
+          },
+          "publish_seeding_count": {
+            "default": 0,
+            "title": "Publish Seeding Count",
+            "type": "integer"
+          },
+          "publish_shared_hash_excluded": {
+            "default": 0,
+            "title": "Publish Shared Hash Excluded",
+            "type": "integer"
+          },
+          "publish_upload_bytes": {
+            "default": 0,
+            "title": "Publish Upload Bytes",
+            "type": "integer"
+          },
           "retention_days": {
             "title": "Retention Days",
             "type": "integer"
@@ -13233,6 +13273,11 @@
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "origin_publish": {
+            "default": false,
+            "title": "Origin Publish",
+            "type": "boolean"
           },
           "reclaimable_bytes": {
             "title": "Reclaimable Bytes",
@@ -20320,6 +20365,20 @@
           },
           {
             "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "publish"
+              ],
+              "title": "Origin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": false,
             "schema": {
@@ -22324,6 +22383,168 @@
         ]
       }
     },
+    "/api/v1/publish/items/{item_id}/derived": {
+      "get": {
+        "operationId": "get_item_derived_api_v1_publish_items__item_id__derived_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Item Derived Api V1 Publish Items  Item Id  Derived Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Item Derived",
+        "tags": [
+          "publish"
+        ]
+      }
+    },
+    "/api/v1/publish/items/{item_id}/override": {
+      "put": {
+        "operationId": "save_item_override_api_v1_publish_items__item_id__override_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Session"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "packbreaker_csrf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packbreaker Csrf"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemOverrideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Item Override Api V1 Publish Items  Item Id  Override Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Item Override",
+        "tags": [
+          "publish"
+        ]
+      }
+    },
     "/api/v1/publish/items/{item_id}/re-add-seed": {
       "post": {
         "operationId": "re_add_seed_api_v1_publish_items__item_id__re_add_seed_post",
@@ -23267,108 +23488,6 @@
           }
         },
         "summary": "Test Image Host",
-        "tags": [
-          "publish"
-        ]
-      }
-    },
-    "/api/v1/publish/sites/{site_id}/setting": {
-      "put": {
-        "operationId": "set_site_publish_api_v1_publish_sites__site_id__setting_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "site_id",
-            "required": true,
-            "schema": {
-              "title": "Site Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-CSRF-Token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Csrf-Token"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "packbreaker_session",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Packbreaker Session"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "packbreaker_csrf",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Packbreaker Csrf"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SitePublishSettingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Site Publish Api V1 Publish Sites  Site Id  Setting Put",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Site Publish",
         "tags": [
           "publish"
         ]

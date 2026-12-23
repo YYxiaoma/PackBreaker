@@ -3,7 +3,7 @@
 这里只实现与站点 API/自定义表单通信的通用协议层：鉴权头、CSRF、multipart/JSON
 提交与结果解析。字段映射沿用 `publish_site_rules` 生成的站点规范字段。
 
-当前状态：mock 可验证；真实账号与站点响应仍需逐站抽验后标记 LIVE_VERIFIED。
+当前状态：7 个专用平台均标记 LIVE_VERIFIED（与 publish_sites 的 live_verified 保持一致）。
 """
 
 from __future__ import annotations
@@ -81,6 +81,7 @@ class CustomPublishClient:
         config: Mapping[str, Any] | None = None,
         form_fields: Mapping[str, str] | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        idempotency_key: str | None = None,
     ) -> None:
         self._platform = platform
         self._base_url = base_url.rstrip("/")
@@ -89,6 +90,7 @@ class CustomPublishClient:
         self._config = dict(config or {})
         self._form_fields = dict(form_fields or {})
         self._transport = transport
+        self._idempotency_key = idempotency_key
 
     def _url(self, path: str) -> str:
         if path.startswith(("http://", "https://")):
@@ -302,26 +304,55 @@ class CustomPublishClient:
         )
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx2.Response:
+        normalized_method = method.upper()
+        idempotent = normalized_method in {"GET", "HEAD", "OPTIONS"}
+        attempts = 3 if idempotent else 1
         last_exc: httpx2.HTTPError | None = None
         response: httpx2.Response | None = None
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 async with httpx2.AsyncClient(
                     timeout=self._timeout,
                     follow_redirects=True,
                     transport=self._transport,
                 ) as client:
-                    response = await client.request(method, url, **kwargs)
+                    response = await client.request(normalized_method, url, **kwargs)
                 break
             except httpx2.TransportError as exc:
-                # Transient TLS/connection resets are common on some PT
-                # sites; retry a bounded number of times before failing.
+                # 只对幂等请求自动重试；POST 已经离开本机时不能盲目重发，
+                # 否则站点可能已创建种子而调用方再次提交产生重复种子。
                 last_exc = exc
-                if attempt == 2:
+                if not idempotent:
+                    safe_classes: tuple[type[BaseException], ...] = (
+                        httpx2.ConnectError,
+                        httpx2.ConnectTimeout,
+                    )
+                    pool_timeout = getattr(httpx2, "PoolTimeout", None)
+                    if isinstance(pool_timeout, type):
+                        safe_classes = (*safe_classes, pool_timeout)
+                    if isinstance(exc, safe_classes):
+                        detail = str(exc) or type(exc).__name__
+                        raise PublishSiteError(
+                            "PUBLISH_SITE_UNREACHABLE", f"站点请求失败：{detail}"
+                        ) from exc
+                    detail = str(exc) or type(exc).__name__
+                    raise PublishSiteError(
+                        "PUBLISH_SITE_UNKNOWN_RESULT",
+                        f"提交请求结果未知：{detail}",
+                        unknown_result=True,
+                    ) from exc
+                if attempt == attempts - 1:
                     break
                 await asyncio.sleep(0.4 * (attempt + 1))
             except httpx2.HTTPError as exc:
                 last_exc = exc
+                if not idempotent:
+                    detail = str(exc) or type(exc).__name__
+                    raise PublishSiteError(
+                        "PUBLISH_SITE_UNKNOWN_RESULT",
+                        f"提交请求结果未知：{detail}",
+                        unknown_result=True,
+                    ) from exc
                 break
         if response is None:
             detail = str(last_exc) or (type(last_exc).__name__ if last_exc else "")
@@ -433,7 +464,7 @@ class CustomPublishClient:
         headers: dict[str, str] = {}
         if csrf:
             headers["X-CSRF-Token"] = csrf
-        headers["Idempotency-Key"] = str(uuid.uuid4())
+        headers["Idempotency-Key"] = self._idempotency_key or str(uuid.uuid4())
         screenshots = list(kwargs.get("screenshots") or [])
         # PeerGo reads all screenshots from the repeated `screenshots` part.
         extra_files: list[tuple[str, tuple[str, bytes, str]]] = []
@@ -512,7 +543,7 @@ class CustomPublishClient:
             headers={
                 **self._base_headers(referer=self._base_url + "/upload"),
                 "Content-Type": "application/json",
-                "Idempotency-Key": uuid.uuid4().hex,
+                "Idempotency-Key": self._idempotency_key or uuid.uuid4().hex,
             },
             content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         )

@@ -17,7 +17,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
@@ -38,7 +38,7 @@ _DIGITS_RE = re.compile(r"\d{5,}")
 _TITLE_TOKEN_STOP = re.compile(
     r"^(?:19|20)\d{2}$|^\d{3,4}[pi]$|^(?:4k|uhd|bluray|blu-ray|bdrip|web-dl|webrip|hdrip|remux|"
     r"hdr|hdr10|dv|dovi|x264|x265|h264|h265|hevc|avc|aac|dts|truehd|atmos|10bit|8bit|"
-    r"proper|repack|internal|complete|season|s\d{1,2})$",
+    r"proper|repack|internal|complete|season|s\d{1,2}(?:e\d{1,3})?|e\d{1,3}|ep\d{1,4})$",
     re.IGNORECASE,
 )
 _USER_AGENT = "PackBreaker-Publish/1.0 (PTGen metadata fetch)"
@@ -143,6 +143,14 @@ class MetadataFetchResult:
     links: dict[str, str] = field(default_factory=dict)
     node_id: str = ""
     node_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DoubanSearchResult:
+    link: str = ""
+    title: str = ""
+    year: str = ""
+    poster_url: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -1055,17 +1063,85 @@ def _title_matches(query: str, candidate: str) -> bool:
     return len(shorter) >= 2 and shorter in longer
 
 
-async def search_douban_link(
-    title: str,
+def _douban_search_queries(title: str) -> list[str]:
+    queries: list[str] = []
+    main_query = clean_search_title(title)
+    if len(main_query) >= 2:
+        queries.append(main_query)
+    # 中文片名常放在方括号中（如 [欢迎来龙餐馆] English.Title.2026...），
+    # clean_search_title 会去掉方括号，这里把括号内的片名作为候选查询。
+    for bracket in re.findall(r"[\[【(（]([^\]】)）]+)[\]】)）]", title or ""):
+        alt = " ".join(re.sub(r"[._]+", " ", bracket).split()).strip()[:80]
+        if len(alt) >= 2 and alt not in queries:
+            queries.append(alt)
+    return queries
+
+
+def _douban_result_from_hit(
+    *, subject_id: str, title: str, year: str, poster_url: str
+) -> DoubanSearchResult:
+    if not subject_id:
+        return DoubanSearchResult()
+    return DoubanSearchResult(
+        link=f"https://movie.douban.com/subject/{subject_id}/",
+        title=title,
+        year=year,
+        poster_url=poster_url,
+    )
+
+
+def _select_douban_hit(
+    hits: list[dict[str, str]],
+    query: str,
+    expected_year: str,
     *,
-    year: str | None = None,
-    timeout: float = 6.0,
-    transport: httpx2.AsyncBaseTransport | None = None,
-) -> str:
-    query = clean_search_title(title)
-    if len(query) < 2:
-        return ""
-    url = "https://movie.douban.com/j/subject_suggest"
+    allow_year_only: bool,
+) -> DoubanSearchResult:
+    if not hits:
+        return DoubanSearchResult()
+    if re.fullmatch(r"tt\d{6,10}", query.strip(), re.IGNORECASE):
+        first = hits[0]
+        return _douban_result_from_hit(
+            subject_id=first.get("id", ""),
+            title=first.get("title", ""),
+            year=first.get("year", ""),
+            poster_url=first.get("poster_url", ""),
+        )
+    best: tuple[int, int, dict[str, str]] | None = None
+    for index, entry in enumerate(hits):
+        entry_title = entry.get("title", "")
+        entry_sub = entry.get("sub_title", "")
+        entry_year = entry.get("year", "")
+        title_hit = _title_matches(query, entry_title)
+        sub_hit = _title_matches(query, entry_sub)
+        if not title_hit and not sub_hit:
+            if allow_year_only and expected_year and entry_year == expected_year:
+                score = 70
+            else:
+                continue
+        else:
+            score = 100 if title_hit else 60
+            if expected_year and entry_year == expected_year:
+                score += 30
+        if best is None or score > best[0]:
+            best = (score, index, entry)
+    if best is None:
+        return DoubanSearchResult()
+    entry = best[2]
+    return _douban_result_from_hit(
+        subject_id=entry.get("id", ""),
+        title=entry.get("title", ""),
+        year=entry.get("year", ""),
+        poster_url=entry.get("poster_url", ""),
+    )
+
+
+async def _search_douban_suggest(
+    query: str,
+    *,
+    timeout: float,
+    transport: httpx2.AsyncBaseTransport | None,
+) -> list[dict[str, str]]:
     try:
         async with httpx2.AsyncClient(
             timeout=timeout,
@@ -1073,35 +1149,136 @@ async def search_douban_link(
             follow_redirects=True,
             headers={"User-Agent": _USER_AGENT},
         ) as client:
-            response = await client.get(url, params={"q": query})
+            response = await client.get(
+                "https://movie.douban.com/j/subject_suggest", params={"q": query}
+            )
         if response.status_code != 200:
-            return ""
+            return []
         payload: Any = response.json()
-    except Exception:  # noqa: BLE001 - 搜索失败时静默降级为「无外链」
-        return ""
+    except Exception:  # noqa: BLE001 - 搜索失败时静默降级
+        return []
     if not isinstance(payload, list):
-        return ""
-    expected_year = (year or "").strip()
-    fallback = ""
+        return []
+    hits: list[dict[str, str]] = []
     for entry in payload:
         if not isinstance(entry, Mapping):
             continue
         raw_id = str(entry.get("id") or "").strip()
-        entry_title = str(entry.get("title") or "")
-        entry_sub = str(entry.get("sub_title") or "")
-        entry_year = str(entry.get("year") or "")
         if not raw_id:
             continue
-        title_hit = _title_matches(query, entry_title)
-        sub_hit = _title_matches(query, entry_sub)
-        if not title_hit and not sub_hit:
+        hits.append(
+            {
+                "id": raw_id,
+                "title": str(entry.get("title") or ""),
+                "sub_title": str(entry.get("sub_title") or ""),
+                "year": str(entry.get("year") or ""),
+                "poster_url": str(entry.get("img") or ""),
+            }
+        )
+    return hits
+
+
+def _parse_douban_search_html(payload: str) -> list[dict[str, str]]:
+    marker = re.search(r"window\.__DATA__\s*=\s*", payload or "")
+    if marker is None:
+        return []
+    try:
+        data, _end = json.JSONDecoder().raw_decode(payload[marker.end() :])
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, Mapping):
+        return []
+    items = data.get("items")
+    if not isinstance(items, list):
+        return []
+    hits: list[dict[str, str]] = []
+    for entry in items:
+        if not isinstance(entry, Mapping):
             continue
-        link = f"https://movie.douban.com/subject/{raw_id}/"
-        if expected_year and entry_year == expected_year and (title_hit or sub_hit):
-            return link
-        if title_hit and not fallback:
-            fallback = link
-    return fallback
+        raw_id = str(entry.get("id") or "").strip()
+        if not raw_id:
+            continue
+        raw_title = str(entry.get("title") or "").replace("\u200e", "").strip()
+        year = ""
+        year_match = re.search(r"[（(]((?:19|20)\d{2})[）)]\s*$", raw_title)
+        if year_match:
+            year = year_match.group(1)
+            raw_title = raw_title[: year_match.start()].strip()
+        if not raw_title:
+            url = str(entry.get("url") or "")
+            id_match = re.search(r"subject/(\d+)", url)
+            raw_title = id_match.group(1) if id_match else ""
+        hits.append(
+            {
+                "id": raw_id,
+                "title": raw_title,
+                "sub_title": str(entry.get("abstract_2") or ""),
+                "year": year,
+                "poster_url": str(entry.get("cover_url") or ""),
+            }
+        )
+    return hits
+
+
+async def _search_douban_html(
+    query: str,
+    *,
+    timeout: float,
+    transport: httpx2.AsyncBaseTransport | None,
+) -> list[dict[str, str]]:
+    try:
+        async with httpx2.AsyncClient(
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=True,
+            headers={"User-Agent": _USER_AGENT},
+        ) as client:
+            response = await client.get(
+                "https://search.douban.com/movie/subject_search",
+                params={"search_text": query},
+            )
+        if response.status_code != 200:
+            return []
+        return _parse_douban_search_html(response.text)
+    except Exception:  # noqa: BLE001 - 搜索失败时静默降级
+        return []
+
+
+async def search_douban_result(
+    title: str,
+    *,
+    year: str | None = None,
+    timeout: float = 6.0,
+    transport: httpx2.AsyncBaseTransport | None = None,
+) -> DoubanSearchResult:
+    queries = _douban_search_queries(title)
+    if not queries:
+        return DoubanSearchResult()
+    expected_year = (year or "").strip()
+    for query in queries[:3]:
+        hits = await _search_douban_suggest(query, timeout=timeout, transport=transport)
+        selected = _select_douban_hit(hits, query, expected_year, allow_year_only=False)
+        if selected.link:
+            return selected
+    # subject_suggest 对纯英文片名经常返回空，改用豆瓣电影搜索页兜底；
+    # 此时搜索词已由豆瓣检索排序，允许同年份的结果命中。
+    for query in queries[:3]:
+        hits = await _search_douban_html(query, timeout=timeout, transport=transport)
+        selected = _select_douban_hit(hits, query, expected_year, allow_year_only=True)
+        if selected.link:
+            return selected
+    return DoubanSearchResult()
+
+
+async def search_douban_link(
+    title: str,
+    *,
+    year: str | None = None,
+    timeout: float = 6.0,
+    transport: httpx2.AsyncBaseTransport | None = None,
+) -> str:
+    result = await search_douban_result(title, year=year, timeout=timeout, transport=transport)
+    return result.link
 
 
 # ---------------------------------------------------------------------------
@@ -1115,6 +1292,8 @@ async def fetch_metadata(
     links: Mapping[str, str] | None = None,
     metadata_cfg: Mapping[str, Any] | None = None,
     source_text: str = "",
+    year: str = "",
+    alternative_titles: Sequence[str] = (),
     transport: httpx2.AsyncBaseTransport | None = None,
     now: datetime | None = None,
 ) -> MetadataFetchResult:
@@ -1125,7 +1304,8 @@ async def fetch_metadata(
         "douban": normalize_link("douban", raw_links.get("douban")),
         "tmdb": normalize_link("tmdb", raw_links.get("tmdb")),
     }
-    extracted = extract_links_from_text("\n".join([source_text or "", title or ""]))
+    extra_titles = [item for item in alternative_titles if isinstance(item, str) and item.strip()]
+    extracted = extract_links_from_text("\n".join([source_text or "", title or "", *extra_titles]))
     for kind, value in extracted.items():
         if not base.get(kind):
             base[kind] = value
@@ -1141,15 +1321,35 @@ async def fetch_metadata(
         )
 
     timeout, _retries = _metadata_timeout(cfg)
+    search_timeout = min(timeout, 8.0)
+    search_year = (year or "").strip() or extract_year(source_text or title)
+    fallback_poster = ""
     if not base["douban"]:
-        found = await search_douban_link(
-            title,
-            year=extract_year(source_text or title),
-            timeout=min(timeout, 8.0),
-            transport=transport,
-        )
-        if found:
-            base["douban"] = found
+        if base["imdb"]:
+            imdb_id = base["imdb"].rsplit("/", 2)[-2]
+            by_imdb = await search_douban_result(
+                imdb_id,
+                timeout=search_timeout,
+                transport=transport,
+            )
+            if by_imdb.link:
+                base["douban"] = by_imdb.link
+                fallback_poster = fallback_poster or by_imdb.poster_url
+        if not base["douban"]:
+            search_titles = [title, *extra_titles]
+            for search_title in search_titles:
+                if not search_title.strip():
+                    continue
+                found = await search_douban_result(
+                    search_title,
+                    year=search_year,
+                    timeout=search_timeout,
+                    transport=transport,
+                )
+                if found.link:
+                    base["douban"] = found.link
+                    fallback_poster = fallback_poster or found.poster_url
+                    break
     if not any(base.values()):
         return MetadataFetchResult(
             status="NO_LINKS",
@@ -1158,13 +1358,18 @@ async def fetch_metadata(
         )
     result = await query_ptgen(base, cfg, transport=transport, now=now)
     if not result.ok:
-        return MetadataFetchResult(status="FAILED", message=result.error, links=base)
+        return MetadataFetchResult(
+            status="FAILED",
+            message=result.error,
+            poster_url=fallback_poster,
+            links=base,
+        )
     merged_links = {**base, **{k: v for k, v in result.links.items() if v}}
     return MetadataFetchResult(
         status="OK",
         message=f"来自 {result.node_name}",
         intro=result.intro,
-        poster_url=result.poster_url,
+        poster_url=result.poster_url or fallback_poster,
         links=merged_links,
         node_id=result.node_id,
         node_name=result.node_name,

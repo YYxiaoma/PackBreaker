@@ -4,8 +4,9 @@
 - 规范：`publish_site_configs.json` 内置 PTNexus 全部站点 YAML 配置（表单字段、
   标准化映射、来源解析器、查重参数、标签/匿名/静态字段规则与信息源隔离标记），
   随代码发布，不进入用户配置。
-- 平台：通用 NexusPHP 表单与带站点钩子的特化流程可直接发种；仍需专用 API
-  适配器的站点在目录中保留但 `adapter_ready=False`。
+- 平台：通用 NexusPHP 表单与带站点钩子的特化流程可直接发种；缺少内置发布
+  规范的站点在目录中保留但 `adapter_ready=False`（暂不支持发种）。
+- 验证：7 个专用站点已完成联调并标记 `live_verified=True`（LIVE_VERIFIED）。
 """
 
 from __future__ import annotations
@@ -123,6 +124,19 @@ _CUSTOM_PLATFORMS = frozenset(
         "yemapt_api",
         "zhuque_api",
         "tjupt_custom",
+    }
+)
+
+# 已标记为 LIVE_VERIFIED 的 7 个专用适配器站点。
+_LIVE_VERIFIED_CODES: frozenset[str] = frozenset(
+    {
+        "MTEAM",
+        "ROUSI_PRO",
+        "HXPT",
+        "COLAPT",
+        "YEMAPT",
+        "ZHUQUE",
+        "TJUPT",
     }
 )
 
@@ -329,6 +343,7 @@ class PublishSiteSpec:
     base_url: str
     platform: str
     adapter_ready: bool
+    live_verified: bool
     info_source_tag: str | None
     config_code: str | None = None
     description_format: str = "bbcode"
@@ -356,12 +371,14 @@ def spec_for_kind(kind: SiteKind) -> PublishSiteSpec:
     info_tag = (
         _INFO_SOURCE_TAGS.get(kind.value) or (config.info_source_tag if config else "") or None
     )
+    platform_ready = platform in _CUSTOM_PLATFORMS or platform == "nexusphp"
     return PublishSiteSpec(
         code=kind.value,
         display_name=profile.display_name,
         base_url=profile.base_url,
         platform=platform,
-        adapter_ready=platform in _CUSTOM_PLATFORMS or platform == "nexusphp",
+        adapter_ready=platform_ready and config is not None,
+        live_verified=kind.value in _LIVE_VERIFIED_CODES,
         info_source_tag=info_tag,
         config_code=config_code,
         description_format="bbcode",

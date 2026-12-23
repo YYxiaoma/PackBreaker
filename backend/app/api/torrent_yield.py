@@ -35,6 +35,12 @@ class YieldSummaryResponse(BaseModel):
     zero_upload_count: int
     observed_torrents: int
     contribution_available: bool
+    publish_published_count: int = 0
+    publish_seeding_count: int = 0
+    publish_upload_bytes: int = 0
+    publish_avg_daily_upload_bytes: int = 0
+    publish_observed_torrents: int = 0
+    publish_shared_hash_excluded: int = 0
 
 
 class YieldTorrentResponse(BaseModel):
@@ -53,6 +59,7 @@ class YieldTorrentResponse(BaseModel):
     zero_upload: bool
     status: str
     reclaimable_bytes: int
+    origin_publish: bool = False
 
 
 class YieldTorrentListResponse(BaseModel):
@@ -107,6 +114,7 @@ def list_torrents(
     zero_only: bool = False,
     q: Annotated[str | None, Query(max_length=200)] = None,
     site: Annotated[str | None, Query(max_length=64)] = None,
+    origin: Literal["all", "publish"] = "all",
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
@@ -117,6 +125,7 @@ def list_torrents(
         zero_only=zero_only,
         query=q,
         site_key=site,
+        origin=origin,
         page=page,
         page_size=page_size,
     )

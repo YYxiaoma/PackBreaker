@@ -15,7 +15,7 @@ import type {
   SiteTemporaryProbeInput,
 } from '../api/sites';
 import { useSiteStore } from '../stores/sites';
-import { getPublishCatalog, setSitePublish } from '../api/publish';
+import { getPublishCatalog } from '../api/publish';
 import {
   formatSiteBytes as formatBytes,
   formatSiteDate,
@@ -50,7 +50,8 @@ interface SiteDraft {
   clearProxyPassword: boolean;
   proxyCredentialConfigured: boolean;
   enableAfterSave: boolean;
-  publishEnabled: boolean;
+  publishAdapterReady: boolean;
+  publishLiveVerified: boolean;
   publishProfileName: string;
 }
 
@@ -119,11 +120,10 @@ const draft = reactive<SiteDraft>({
   clearProxyPassword: false,
   proxyCredentialConfigured: false,
   enableAfterSave: true,
-  publishEnabled: false,
+  publishAdapterReady: false,
+  publishLiveVerified: false,
   publishProfileName: '',
 });
-const originalPublishEnabled = ref(false);
-
 const editing = computed(() => draft.id !== null);
 let disposed = false;
 let refreshSequence = 0;
@@ -248,7 +248,8 @@ function resetDraft() {
     clearProxyPassword: false,
     proxyCredentialConfigured: false,
     enableAfterSave: true,
-    publishEnabled: false,
+    publishAdapterReady: false,
+    publishLiveVerified: false,
     publishProfileName: '',
   });
 }
@@ -284,13 +285,14 @@ async function loadPublishSetting(siteId: string): Promise<void> {
   try {
     const catalog = await getPublishCatalog();
     const found = catalog.items.find((entry) => entry.site_id === siteId);
-    draft.publishEnabled = Boolean(found?.enabled);
-    draft.publishProfileName = found?.profile_name ? `${found.profile_name}（内置）` : '';
-    originalPublishEnabled.value = draft.publishEnabled;
+    draft.publishAdapterReady = Boolean(found?.adapter_ready);
+    draft.publishLiveVerified = Boolean(found?.live_verified);
+    draft.publishProfileName =
+      found?.profile_name && draft.publishAdapterReady ? `${found.profile_name}（内置）` : '';
   } catch {
-    draft.publishEnabled = false;
+    draft.publishAdapterReady = false;
+    draft.publishLiveVerified = false;
     draft.publishProfileName = '';
-    originalPublishEnabled.value = false;
   }
 }
 
@@ -557,26 +559,13 @@ async function save() {
             : {}),
         };
       }
-      const publishChanged = draft.publishEnabled !== originalPublishEnabled.value;
-      if (!Object.keys(patch).length && !publishChanged) {
+      if (!Object.keys(patch).length) {
         dialog.value = false;
         ElMessage.info('配置没有变化');
         return;
       }
-      if (Object.keys(patch).length) {
-        await store.update(current, patch);
-      }
-      if (publishChanged) {
-        await setSitePublish(current.id, draft.publishEnabled);
-        originalPublishEnabled.value = draft.publishEnabled;
-        ElMessage.success(
-          draft.publishEnabled
-            ? '发种设置已保存：已启用该站点发种'
-            : '发种设置已保存：已关闭该站点发种',
-        );
-      } else {
-        ElMessage.success('站点配置已保存；连接相关变更会自动停用，可重新启用或按需测试连接');
-      }
+      await store.update(current, patch);
+      ElMessage.success('站点配置已保存；连接相关变更会自动停用，可重新启用或按需测试连接');
     } else {
       const payload: SiteCreateInput = {
         name: draft.name.trim(),
@@ -1095,15 +1084,23 @@ async function remove(item: Site) {
           <h4>发种</h4>
           <div class="publish-setting-row">
             <div>
-              <strong>启用发种</strong>
-              <p>允许该站点作为发种目标站</p>
+              <strong>
+                发种能力
+                <el-tag v-if="draft.publishLiveVerified" size="small" type="success">
+                  LIVE_VERIFIED
+                </el-tag>
+              </strong>
+              <p v-if="!draft.publishAdapterReady">该站点暂不支持发种（暂无内置发布规范）</p>
+              <p v-else>站点启用后即可作为发种目标站，无需单独开启发种开关</p>
             </div>
-            <el-switch v-model="draft.publishEnabled" />
           </div>
           <div class="publish-setting-info">
             <div class="publish-setting-info-row">
               <span>内置发布规范</span>
-              <strong>{{ draft.publishProfileName || '未匹配到内置规范' }}</strong>
+              <strong>{{
+                draft.publishProfileName ||
+                (draft.publishAdapterReady ? '未匹配到内置规范' : '暂不支持发种')
+              }}</strong>
             </div>
             <p>由应用内置维护，随版本更新，不可编辑</p>
           </div>
