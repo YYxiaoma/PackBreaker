@@ -148,6 +148,40 @@ const fulfillJson = (route, body, status = 200) =>
       405,
     );
   });
+  await page.route("**/api/v1/publish/stats**", (route) =>
+    fulfillJson(route, {
+      total_success: 0,
+      total_existing: 0,
+      total_failed: 0,
+      sites: [],
+      todo: { pending_review: 0, needs_manual: 0, publishing: 0, failed_today: 0 },
+    }),
+  );
+  await page.route("**/api/v1/publish/capabilities", (route) =>
+    fulfillJson(route, {
+      media: { ffmpeg: "ffmpeg", ffprobe: "ffprobe", mediainfo: "mediainfo", zscale: true, libplacebo: true, ready: true },
+      image_host: { provider: "pixhost", pixhost_domain: "pixhost.to", endpoint_configured: false, auth_configured: false },
+      prechecks: { dupe_enabled: true, transfer_check_enabled: true, dupe_size_tolerance_mb: 1024 },
+      ptgen: { configured: false, enabled_nodes: [] },
+      ai: { configured: false, revise_enabled: false },
+    }),
+  );
+  await page.route("**/api/v1/publish/catalog", (route) =>
+    fulfillJson(route, { items: [], catalog: [] }),
+  );
+  await page.route("**/api/v1/cross-seeding/summary", (route) =>
+    fulfillJson(route, {
+      auto_approved: false,
+      candidate_count: 0,
+      failed_today: 0,
+      last_scanned_at: null,
+      run_count: 0,
+      site_count: 0,
+      skipped_today: 0,
+      source_count: 0,
+      success_today: 0,
+    }),
+  );
   await page.route("**/api/v1/system/upgrade", (route) =>
     fulfillJson(route, {
       current_version: "1.1.4",

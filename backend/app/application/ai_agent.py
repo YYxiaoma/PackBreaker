@@ -250,7 +250,7 @@ class AIAgentService:
         self._persist_probe_status(version, AIConnectionStatus.OK, tested_at)
         return self.get()
 
-    def runtime_config(self) -> AIAgentRuntimeConfig:
+    def runtime_config(self, *, model_override: str | None = None) -> AIAgentRuntimeConfig:
         with self._session_factory() as session:
             record = AIAgentSettingRepository(session).get()
             if record is None:
@@ -264,7 +264,7 @@ class AIAgentService:
                 raise self._runtime_unavailable("AI Provider API Key 或 Model 未配置")
             provider_kind = AIProviderKind(record.provider_kind)
             base_url = record.base_url
-            model = record.model
+            model = model_override or record.model
             timeout_seconds = record.request_timeout_seconds
             data_scopes = tuple(AIDataScope(scope) for scope in record.data_scopes)
             max_context_messages = record.max_context_messages

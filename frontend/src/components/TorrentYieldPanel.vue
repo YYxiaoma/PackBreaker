@@ -20,6 +20,7 @@ const order = ref<'asc' | 'desc'>('desc');
 const zeroOnly = ref(false);
 const query = ref('');
 const site = ref('');
+const origin = ref<'all' | 'publish'>('all');
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
@@ -71,6 +72,7 @@ async function loadRows(): Promise<void> {
       zeroOnly: zeroOnly.value,
       query: query.value,
       site: site.value,
+      origin: origin.value,
       page: page.value,
       pageSize: pageSize.value,
     });
@@ -79,6 +81,12 @@ async function loadRows(): Promise<void> {
   } catch (error) {
     errorText.value = toApiProblem(error).message;
   }
+}
+
+function changePageSize(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void loadRows();
 }
 
 async function load(): Promise<void> {
@@ -221,6 +229,37 @@ onMounted(load);
       </article>
     </div>
 
+    <section class="publish-yield-card">
+      <header class="publish-yield-head">
+        <div>
+          <strong>发种收益</strong>
+          <span>按发种任务统计，同内容发多站计多条</span>
+        </div>
+        <span v-if="summary?.publish_shared_hash_excluded" class="shared-warning">
+          与源站共用 infohash 的
+          {{ summary.publish_shared_hash_excluded }} 条无法区分归属，已单列排除
+        </span>
+      </header>
+      <div class="publish-metrics">
+        <div>
+          <span>已发布种子数</span>
+          <strong>{{ summary?.publish_published_count ?? 0 }}</strong>
+        </div>
+        <div>
+          <span>在做种数</span>
+          <strong>{{ summary?.publish_seeding_count ?? 0 }}</strong>
+        </div>
+        <div>
+          <span>发种种子累计上传量</span>
+          <strong>{{ formatBytes(summary?.publish_upload_bytes) }}</strong>
+        </div>
+        <div>
+          <span>发种种子平均日上传</span>
+          <strong>{{ formatBytes(summary?.publish_avg_daily_upload_bytes) }}</strong>
+        </div>
+      </div>
+    </section>
+
     <section class="table-card">
       <div class="filter-bar">
         <el-input
@@ -243,6 +282,18 @@ onMounted(load);
             loadRows();
           "
         />
+        <el-select
+          v-model="origin"
+          class="sort-select"
+          aria-label="种子来源"
+          @change="
+            page = 1;
+            loadRows();
+          "
+        >
+          <el-option label="全部来源" value="all" />
+          <el-option label="来源 = 发种" value="publish" />
+        </el-select>
         <el-select v-model="sort" class="sort-select">
           <el-option label="按上传量" value="upload" />
           <el-option label="按积分贡献" value="bonus" />
@@ -288,6 +339,12 @@ onMounted(load);
           <el-table-column label="站点" min-width="110">
             <template #default="{ row }">{{ row.site_key || '未知' }}</template>
           </el-table-column>
+          <el-table-column label="来源" min-width="88">
+            <template #default="{ row }">
+              <span v-if="row.origin_publish" class="publish-badge">发种</span>
+              <span v-else class="origin-plain">普通</span>
+            </template>
+          </el-table-column>
           <el-table-column label="上传量" min-width="120">
             <template #default="{ row }">{{ formatBytes(row.upload_bytes) }}</template>
           </el-table-column>
@@ -321,10 +378,12 @@ onMounted(load);
       </p>
       <div class="pagination">
         <el-pagination
-          layout="prev, pager, next"
+          layout="sizes, prev, pager, next, jumper"
           :total="total"
           :page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
           :current-page="page"
+          @size-change="changePageSize"
           @current-change="
             page = $event;
             loadRows();
@@ -437,6 +496,7 @@ h1 {
   gap: 14px;
 }
 .stat-card,
+.publish-yield-card,
 .table-card,
 .cleanup-card {
   background: var(--surface);
@@ -466,6 +526,68 @@ h1 {
   font-weight: 600;
 }
 .stat-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.publish-yield-card {
+  padding: 16px 18px;
+  display: grid;
+  gap: 12px;
+}
+.publish-yield-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.publish-yield-head > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.publish-yield-head strong {
+  font-size: 15px;
+}
+.publish-yield-head span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.shared-warning {
+  color: var(--warning, #b54708);
+}
+.publish-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.publish-metrics > div {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft, var(--surface));
+}
+.publish-metrics span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.publish-metrics strong {
+  font-size: 19px;
+  font-weight: 600;
+}
+.publish-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+.origin-plain {
   color: var(--muted);
   font-size: 12px;
 }
@@ -515,6 +637,8 @@ h1 {
 .pagination {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 12px;
 }
 .retention-hint {
@@ -572,6 +696,7 @@ h1 {
 }
 @media (max-width: 900px) {
   .stat-grid,
+  .publish-metrics,
   .preview-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -1107,3 +1107,88 @@ async def test_transmission_41_export_ignores_symlinked_torrent_file(tmp_path: F
         await adapter.export_torrent("c" * 40)
 
     assert failure.value.code == "DOWNLOADER_EXPORT_UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_qbittorrent_add_trackers_posts_newline_urls() -> None:
+    torrent_hash = "a" * 40
+    captured: list[tuple[str, bytes]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append((request.url.path, request.content))
+        return httpx2.Response(200)
+
+    adapter = QbittorrentAdapter(
+        "http://qb.invalid",
+        DownloaderCredential(api_key="qbt_synthetic_key"),
+        transport=httpx2.MockTransport(handler),
+    )
+    await adapter.add_trackers(
+        torrent_hash,
+        ("https://a.example/announce.php", "https://b.example/announce.php"),
+    )
+    assert len(captured) == 1
+    path, content = captured[0]
+    assert path == "/api/v2/torrents/addTrackers"
+    assert f"hash={torrent_hash}".encode() in content
+    assert (
+        b"urls=https%3A%2F%2Fa.example%2Fannounce.php%0Ahttps%3A%2F%2Fb.example%2Fannounce.php"
+        in content
+    )
+    with pytest.raises(ValueError, match="tracker 地址"):
+        await adapter.add_trackers(torrent_hash, ())
+
+
+@pytest.mark.asyncio
+async def test_transmission_add_trackers_uses_torrent_set() -> None:
+    torrent_hash = "b" * 40
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "synthetic-session":
+            return httpx2.Response(409, headers={"X-Transmission-Session-Id": "synthetic-session"})
+        bodies.append(json.loads(request.content.decode()))
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "result": {}, "id": 1})
+
+    adapter = TransmissionAdapter(
+        "http://tr.invalid:9091/transmission/rpc",
+        None,
+        transport=httpx2.MockTransport(handler),
+    )
+    await adapter.add_trackers(torrent_hash, ("https://a.example/announce.php",))
+    assert bodies == [
+        {
+            "jsonrpc": "2.0",
+            "method": "torrent_set",
+            "params": {
+                "ids": [torrent_hash],
+                "tracker_add": ["https://a.example/announce.php"],
+            },
+            "id": 1,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_transmission_add_trackers_legacy_maps_tracker_add_key() -> None:
+    torrent_hash = "c" * 40
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content.decode()))
+        return httpx2.Response(200, json={"result": "success", "arguments": {}})
+
+    adapter = TransmissionAdapter(
+        "http://tr.invalid:9091/transmission/rpc",
+        None,
+        transport=httpx2.MockTransport(handler),
+    )
+    await adapter.add_trackers(torrent_hash, ("https://a.example/announce.php",))
+    # 首次以 JSON-RPC 2.0 探测，收到旧信封后按旧协议重发
+    assert len(bodies) == 2
+    assert bodies[0]["method"] == "torrent_set"
+    assert bodies[1]["method"] == "torrent-set"
+    assert bodies[1]["arguments"] == {
+        "ids": [torrent_hash],
+        "trackerAdd": ["https://a.example/announce.php"],
+    }

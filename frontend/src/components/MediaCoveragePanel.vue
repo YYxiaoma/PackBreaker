@@ -147,6 +147,12 @@ async function loadMovies(): Promise<void> {
   total.value = result.total;
 }
 
+function changePageSize(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void loadMovies();
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   errorText.value = '';
@@ -476,10 +482,12 @@ onBeforeUnmount(stopPolling);
       <p v-if="!movies.length && !loading" class="empty">当前分桶没有影片。</p>
       <div class="pagination">
         <el-pagination
-          layout="prev, pager, next"
+          layout="sizes, prev, pager, next, jumper"
           :total="total"
           :page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
           :current-page="page"
+          @size-change="changePageSize"
           @current-change="
             page = $event;
             loadMovies();
@@ -726,6 +734,8 @@ h1 {
 .pagination {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 12px;
 }
 @media (max-width: 900px) {

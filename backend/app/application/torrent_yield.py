@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import PurePosixPath
 from time import monotonic
@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.app.domain.publish import PublishItemStatus
 from backend.app.domain.site_assets import site_asset_stat_date
 from backend.app.domain.torrent_yield import (
     daily_delta,
@@ -31,6 +32,8 @@ from backend.app.infrastructure.persistence.models import (
     MovieDedupFileInventory,
     MovieDedupJob,
     MovieDedupPair,
+    PublishItem,
+    PublishSource,
     SeedingWatch,
     TorrentYieldDaily,
 )
@@ -54,6 +57,12 @@ class TorrentYieldSummaryView:
     zero_upload_count: int
     observed_torrents: int
     contribution_available: bool
+    publish_published_count: int = 0
+    publish_seeding_count: int = 0
+    publish_upload_bytes: int = 0
+    publish_avg_daily_upload_bytes: int = 0
+    publish_observed_torrents: int = 0
+    publish_shared_hash_excluded: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +82,7 @@ class TorrentYieldRowView:
     zero_upload: bool
     status: str
     reclaimable_bytes: int
+    origin_publish: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,9 +430,59 @@ class TorrentYieldService:
         with self._session_factory() as session:
             return self._dedup_reclaimable_map(session)
 
+    def _publish_attribution(self) -> tuple[dict[str, int], int, int, int]:
+        """返回发种归因映射 key→item 数，以及已发布数、在做种数、共用 infohash 排除数。"""
+        mapping: dict[str, int] = {}
+        published_count = 0
+        seeding_count = 0
+        shared_hash_excluded = 0
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(PublishItem, PublishSource.source_infohash).join(
+                    PublishSource, PublishSource.id == PublishItem.source_id
+                )
+            ).all()
+        for item, source_infohash in rows:
+            if item.status not in {
+                PublishItemStatus.SUBMITTED.value,
+                PublishItemStatus.SEEDING.value,
+            }:
+                continue
+            published_count += 1
+            if item.status == PublishItemStatus.SEEDING.value:
+                seeding_count += 1
+            if not item.downloader_id or not item.seed_hash:
+                continue
+            seed_hash = item.seed_hash.strip().lower()
+            source_hash = (source_infohash or "").strip().lower()
+            if source_hash and source_hash == seed_hash:
+                # 与源站原始种子共用 infohash，下载器内无法区分收益归属，单列提示不计入。
+                shared_hash_excluded += 1
+                continue
+            key = torrent_key(item.downloader_id, seed_hash)
+            mapping[key] = mapping.get(key, 0) + 1
+        return mapping, published_count, seeding_count, shared_hash_excluded
+
+    @staticmethod
+    def _normalized_key(key: str) -> str:
+        parsed = split_torrent_key(key)
+        if parsed is None:
+            return key
+        return torrent_key(parsed[0], parsed[1].strip().lower())
+
     def summary(self, days: int = 30) -> TorrentYieldSummaryView:
         start, end = self._window(days)
         items = self._window_items(start, end)
+        mapping, published_count, seeding_count, shared_hash_excluded = self._publish_attribution()
+        publish_upload_bytes = 0
+        publish_observed_torrents = 0
+        for item in items:
+            normalized = self._normalized_key(item.key)
+            copies = mapping.get(normalized, 0)
+            if copies <= 0:
+                continue
+            publish_upload_bytes += item.upload_bytes * copies
+            publish_observed_torrents += copies
         bonus_values = [
             item.bonus_contribution for item in items if item.bonus_contribution is not None
         ]
@@ -441,6 +501,12 @@ class TorrentYieldService:
             zero_upload_count=sum(1 for item in items if item.zero_upload),
             observed_torrents=len(items),
             contribution_available=bool(bonus_values or hourly_values),
+            publish_published_count=published_count,
+            publish_seeding_count=seeding_count,
+            publish_upload_bytes=publish_upload_bytes,
+            publish_avg_daily_upload_bytes=publish_upload_bytes // max(days, 1),
+            publish_observed_torrents=publish_observed_torrents,
+            publish_shared_hash_excluded=shared_hash_excluded,
         )
 
     def list_torrents(
@@ -452,11 +518,19 @@ class TorrentYieldService:
         zero_only: bool = False,
         query: str | None = None,
         site_key: str | None = None,
+        origin: str = "all",
         page: int = 1,
         page_size: int = 20,
     ) -> TorrentYieldListView:
         start, end = self._window(days)
         items = self._window_items(start, end)
+        mapping, _published_count, _seeding_count, _excluded = self._publish_attribution()
+        items = [
+            replace(item, origin_publish=self._normalized_key(item.key) in mapping)
+            for item in items
+        ]
+        if origin.strip().lower() == "publish":
+            items = [item for item in items if item.origin_publish]
         needle = (query or "").strip().lower()
         if needle:
             items = [

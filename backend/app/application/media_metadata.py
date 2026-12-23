@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
@@ -14,6 +15,30 @@ _MAX_NFO_BYTES = 1024 * 1024
 _IMDB_RE = re.compile(r"(?i)\b(tt\d{5,10})\b")
 _DOUBAN_RE = re.compile(
     r"(?i)(?:douban\.com/subject/|(?:douban|豆瓣)(?:\s*id)?\s*[:：=]\s*)(\d{3,12})"
+)
+_PUBLISH_VIDEO_EXTS = frozenset(
+    {
+        ".mkv",
+        ".mp4",
+        ".m4v",
+        ".ts",
+        ".m2ts",
+        ".avi",
+        ".mov",
+        ".wmv",
+        ".flv",
+        ".mpg",
+        ".mpeg",
+        ".webm",
+    }
+)
+_NFO_YEAR_TAG_RE = re.compile(
+    r"(?is)<(?:[\w.-]+:)?(?:year|premiered|releasedate)\b[^>]*>"
+    r"[^<]*?((?:19|20)\d{2})[^<]*</(?:[\w.-]+:)?(?:year|premiered|releasedate)\s*>"
+)
+_NFO_YEAR_LABEL_RE = re.compile(
+    r"(?im)^\s*(?:year|release\s*date|premiered|aired|first\s*air\s*date|"
+    r"年份|发行日期|上映日期)\s*[:：.=\-]*\s*[^\d\r\n]{0,24}((?:19|20)\d{2})\b"
 )
 _TITLE_TAG_RE = re.compile(
     r"(?is)<(?:[\w.-]+:)?(?P<tag>originaltitle|sorttitle|localizedtitle|chinesetitle|title|aka)"
@@ -32,6 +57,13 @@ _TITLE_TAGS = frozenset(
 class AdjacentMediaMetadata:
     titles: tuple[str, ...] = ()
     external_ids: tuple[ExternalMediaId, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PublishSidecarMetadata:
+    titles: tuple[str, ...] = ()
+    external_ids: tuple[ExternalMediaId, ...] = ()
+    year: str = ""
 
 
 def read_adjacent_media_metadata(
@@ -192,6 +224,89 @@ def parse_nfo_metadata(text: str) -> AdjacentMediaMetadata:
             ExternalMediaId(namespace, value) for namespace, value in sorted(ids.items()) if value
         ),
     )
+
+
+def _safe_manifest_path(root: Path, relative: str) -> Path | None:
+    try:
+        candidate = (root / relative).resolve(strict=True)
+        candidate.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return candidate
+
+
+def read_publish_sidecar_metadata(
+    local_root: str | Path,
+    manifest: Sequence[tuple[str, int]],
+) -> PublishSidecarMetadata:
+    """读取发种来源目录中与主视频匹配的 NFO（IMDb/豆瓣链接与片名）。
+
+    合集/剧集目录往往包含大量 NFO，这里只接受与唯一主视频同名的 NFO，或根目录下的
+    movie.nfo / tvshow.nfo，避免把某一集的资料串到整部合集上。
+    """
+    try:
+        root = Path(local_root).resolve(strict=True)
+        if not root.is_dir():
+            return PublishSidecarMetadata()
+    except OSError:
+        return PublishSidecarMetadata()
+
+    videos = sorted(
+        (
+            (relative, size)
+            for relative, size in manifest
+            if Path(relative).suffix.casefold() in _PUBLISH_VIDEO_EXTS and size > 0
+        ),
+        key=lambda item: (-item[1], item[0]),
+    )
+    primary_stem = Path(videos[0][0]).stem.casefold() if len(videos) == 1 else ""
+    candidates: list[tuple[int, str, Path]] = []
+    for relative, _size in manifest:
+        path_part = Path(relative)
+        if path_part.suffix.casefold() != ".nfo":
+            continue
+        depth = len(path_part.parts) - 1
+        name = path_part.name.casefold()
+        stem = path_part.stem.casefold()
+        priority: int | None = None
+        if len(videos) == 1:
+            if primary_stem and stem == primary_stem:
+                priority = 0
+            elif depth == 0 and name in {"movie.nfo", "tvshow.nfo"}:
+                priority = 1
+            elif depth == 0:
+                priority = 2
+        elif depth == 0 and (name in {"movie.nfo", "tvshow.nfo"} or stem == root.name.casefold()):
+            priority = 0
+        if priority is None:
+            continue
+        resolved = _safe_manifest_path(root, relative)
+        if resolved is not None:
+            candidates.append((priority, relative, resolved))
+
+    for _priority, _relative, candidate in sorted(candidates)[:3]:
+        text = _read_bounded_regular_file(candidate)
+        if text is None:
+            continue
+        metadata = parse_nfo_metadata(text)
+        if not metadata.titles and not metadata.external_ids:
+            continue
+        return PublishSidecarMetadata(
+            titles=metadata.titles,
+            external_ids=metadata.external_ids,
+            year=_extract_nfo_year(text),
+        )
+    return PublishSidecarMetadata()
+
+
+def _extract_nfo_year(text: str) -> str:
+    for pattern in (_NFO_YEAR_TAG_RE, _NFO_YEAR_LABEL_RE):
+        match = pattern.search(text or "")
+        if match:
+            year = match.group(1)
+            if 1900 <= int(year) <= 2035:
+                return year
+    return ""
 
 
 def _read_bounded_regular_file(path: Path) -> str | None:

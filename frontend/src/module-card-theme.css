@@ -454,7 +454,7 @@ body {
   box-shadow: 0 7px 17px rgba(46, 69, 105, 0.08);
 }
 
-#app .el-button--primary {
+#app .el-button--primary:not(.is-plain) {
   --el-button-bg-color: var(--blue);
   --el-button-border-color: var(--blue);
   --el-button-hover-bg-color: #407cf8;
@@ -462,6 +462,20 @@ body {
   --el-button-active-bg-color: var(--blue-hover);
   --el-button-active-border-color: var(--blue-hover);
   box-shadow: 0 8px 18px rgba(47, 109, 246, 0.17);
+}
+
+/* plain 主按钮不能用实心蓝底盖住 Element Plus 的蓝色文字，否则文字和背景同色。 */
+#app .el-button--primary.is-plain {
+  --el-button-bg-color: var(--blue-soft);
+  --el-button-text-color: var(--blue);
+  --el-button-border-color: #c6dcff;
+  --el-button-hover-bg-color: var(--blue);
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-border-color: var(--blue);
+  --el-button-active-bg-color: var(--blue-hover);
+  --el-button-active-text-color: #fff;
+  --el-button-active-border-color: var(--blue-hover);
+  box-shadow: none;
 }
 
 #app .el-button.is-link {

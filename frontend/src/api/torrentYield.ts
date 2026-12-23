@@ -24,6 +24,7 @@ export async function listYieldTorrents(
     zeroOnly?: boolean;
     query?: string;
     site?: string;
+    origin?: 'all' | 'publish';
     page?: number;
     pageSize?: number;
   } = {},
@@ -36,6 +37,7 @@ export async function listYieldTorrents(
       zero_only: options.zeroOnly ?? false,
       q: options.query || undefined,
       site: options.site || undefined,
+      origin: options.origin ?? 'all',
       page: options.page ?? 1,
       page_size: options.pageSize ?? 20,
     },

@@ -51,6 +51,8 @@ class AppSettings(BaseSettings):
     media_coverage_max_site_items: int = Field(default=5000, ge=100, le=100000)
     media_coverage_max_movies: int = Field(default=100000, ge=100, le=200000)
     trusted_proxies: str = ""
+    # 发种「自制发种 / 本地路径检查」允许访问的额外本地媒体根目录（逗号分隔绝对路径）。
+    publish_local_roots: str = ""
     admin_username: str = "admin"
     admin_password: SecretStr | None = None
     task_driver_interval_seconds: float = Field(default=15.0, ge=1.0, le=3600.0)
@@ -170,6 +172,15 @@ class AppSettings(BaseSettings):
                 raise ValueError("可信代理必须使用合法 IP 或 CIDR") from exc
         return ",".join(entries)
 
+    @field_validator("publish_local_roots")
+    @classmethod
+    def validate_publish_local_roots(cls, value: str) -> str:
+        entries = [entry.strip() for entry in value.split(",") if entry.strip()]
+        for entry in entries:
+            if not Path(entry).is_absolute():
+                raise ValueError("发种本地媒体目录白名单必须使用绝对路径")
+        return ",".join(entries)
+
     @field_validator("admin_username")
     @classmethod
     def validate_admin_username(cls, value: str) -> str:
@@ -232,3 +243,7 @@ class AppSettings(BaseSettings):
     @property
     def trusted_proxy_list(self) -> tuple[str, ...]:
         return tuple(value.strip() for value in self.trusted_proxies.split(",") if value.strip())
+
+    @property
+    def publish_local_root_list(self) -> tuple[Path, ...]:
+        return tuple(Path(entry) for entry in self.publish_local_roots.split(",") if entry)

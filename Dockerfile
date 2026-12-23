@@ -7,20 +7,40 @@ RUN corepack enable && corepack pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN corepack pnpm build
 
-FROM python:3.11.16-slim-bookworm@sha256:528257d48c1da0dcecc2e725d1ae34498d60c965f1241e39cd6a85a8859bdf84 AS python-builder
+FROM python:3.11.16-alpine@sha256:cd04730b8511def3fbf14204d66a0c1536f290b8e896ed5a94cd64cb15ac1356 AS python-builder
 ENV VIRTUAL_ENV=/opt/venv \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 WORKDIR /build
-RUN pip install "uv==0.12.11"
-RUN python -m venv "$VIRTUAL_ENV"
+RUN apk add --no-cache --virtual .build-deps build-base \
+    && pip install "uv==0.12.11" \
+    && uv venv --python /usr/local/bin/python3.11 "$VIRTUAL_ENV"
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY backend ./backend
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable --no-install-project \
+    && apk del .build-deps
 
-FROM python:3.11.16-slim-bookworm@sha256:528257d48c1da0dcecc2e725d1ae34498d60c965f1241e39cd6a85a8859bdf84 AS runtime
+# 基础镜像的库清单：收集 ffmpeg/mediainfo 依赖时跳过基础镜像已提供的同版本库。
+FROM python:3.11.16-alpine@sha256:cd04730b8511def3fbf14204d66a0c1536f290b8e896ed5a94cd64cb15ac1356 AS media-base
+RUN find /lib /usr/lib -type f -exec sha256sum {} + > /base-libs.sha256
+
+# 发种素材提取依赖：构建精简版 ffmpeg（zscale / libplacebo / libdav1d），安装 mediainfo，
+# 再把二进制与所需共享库收集到 /media-tools，运行时只复制收集结果（多阶段拷贝）。
+FROM python:3.11.16-alpine@sha256:cd04730b8511def3fbf14204d66a0c1536f290b8e896ed5a94cd64cb15ac1356 AS media-tools
+ARG FFMPEG_VERSION=7.1.1
+ARG FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
+ENV FFMPEG_VERSION=$FFMPEG_VERSION \
+    FFMPEG_SHA256=$FFMPEG_SHA256
+COPY --from=media-base /base-libs.sha256 /tmp/base-libs.sha256
+COPY scripts/docker/build_ffmpeg.sh /tmp/build_ffmpeg.sh
+COPY scripts/docker/collect_media_tools.py /tmp/collect_media_tools.py
+RUN apk add --no-cache build-base pkgconf curl xz zimg-dev libplacebo-dev dav1d-dev mediainfo \
+    && sh /tmp/build_ffmpeg.sh \
+    && python /tmp/collect_media_tools.py /media-tools --base-manifest /tmp/base-libs.sha256
+
+FROM python:3.11.16-alpine@sha256:cd04730b8511def3fbf14204d66a0c1536f290b8e896ed5a94cd64cb15ac1356 AS runtime
 ARG VERSION=1.4.1
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
@@ -42,16 +62,21 @@ ENV VIRTUAL_ENV=/opt/venv \
     PACKBREAKER_DATA_DIR=/data \
     PACKBREAKER_FRONTEND_DIR=/app/frontend/dist
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 1000 packbreaker \
-    && useradd --uid 1000 --gid packbreaker --home-dir /app --create-home --shell /usr/sbin/nologin packbreaker \
-    && install -d -o packbreaker -g packbreaker -m 0700 /config \
-    && install -d -o packbreaker -g packbreaker -m 0750 /data
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -g 1000 packbreaker \
+    && adduser -u 1000 -G packbreaker -h /app -D -s /sbin/nologin packbreaker \
+    && mkdir -p /config /data \
+    && chown packbreaker:packbreaker /config /data \
+    && chmod 0700 /config \
+    && chmod 0750 /data
 
 WORKDIR /app
 COPY --from=python-builder /opt/venv /opt/venv
+COPY --from=media-tools /media-tools /opt/media-tools
+RUN for tool in ffmpeg ffprobe mediainfo; do \
+      printf '#!/bin/sh\nLD_LIBRARY_PATH=/opt/media-tools/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} exec /opt/media-tools/bin/%s "$@"\n' "$tool" > "/usr/local/bin/$tool" \
+      && chmod 0755 "/usr/local/bin/$tool"; \
+    done
 COPY --chown=packbreaker:packbreaker backend ./backend
 COPY --chown=packbreaker:packbreaker docs ./docs
 # 官方内置模板随镜像发布：缺了它启动时会静默跳过安装，模板下拉框为空。

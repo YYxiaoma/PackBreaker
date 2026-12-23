@@ -221,6 +221,12 @@ async function loadSites(): Promise<void> {
   }
 }
 
+function changePageSize(size: number): void {
+  pageSize.value = size;
+  page.value = 1;
+  void loadSites();
+}
+
 async function refresh(): Promise<void> {
   const sequence = ++requestSequence;
   loading.value = true;
@@ -425,10 +431,12 @@ onBeforeUnmount(() => {
       <p v-if="!sites.length && !loading" class="table-empty">当前窗口没有站点快照。</p>
       <div class="pagination">
         <el-pagination
-          layout="prev, pager, next"
+          layout="sizes, prev, pager, next, jumper"
           :total="total"
           :page-size="pageSize"
+          :page-sizes="[10, 20, 50, 100]"
           :current-page="page"
+          @size-change="changePageSize"
           @current-change="
             page = $event;
             loadSites();
@@ -617,6 +625,8 @@ h1 {
 .pagination {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 12px;
 }
 @media (max-width: 1100px) {

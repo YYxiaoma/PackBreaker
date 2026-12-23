@@ -22,7 +22,7 @@ class StubAIAgentService(AIAgentService):
     def __init__(self) -> None:
         pass
 
-    def runtime_config(self) -> AIAgentRuntimeConfig:
+    def runtime_config(self, *, model_override: str | None = None) -> AIAgentRuntimeConfig:
         return AIAgentRuntimeConfig(
             provider=cast(OpenAICompatibleProvider, object()),
             data_scopes=(),

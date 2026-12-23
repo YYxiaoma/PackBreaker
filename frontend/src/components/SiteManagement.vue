@@ -15,6 +15,7 @@ import type {
   SiteTemporaryProbeInput,
 } from '../api/sites';
 import { useSiteStore } from '../stores/sites';
+import { getPublishCatalog } from '../api/publish';
 import {
   formatSiteBytes as formatBytes,
   formatSiteDate,
@@ -49,6 +50,9 @@ interface SiteDraft {
   clearProxyPassword: boolean;
   proxyCredentialConfigured: boolean;
   enableAfterSave: boolean;
+  publishAdapterReady: boolean;
+  publishLiveVerified: boolean;
+  publishProfileName: string;
 }
 
 const store = useSiteStore();
@@ -116,8 +120,10 @@ const draft = reactive<SiteDraft>({
   clearProxyPassword: false,
   proxyCredentialConfigured: false,
   enableAfterSave: true,
+  publishAdapterReady: false,
+  publishLiveVerified: false,
+  publishProfileName: '',
 });
-
 const editing = computed(() => draft.id !== null);
 let disposed = false;
 let refreshSequence = 0;
@@ -242,6 +248,9 @@ function resetDraft() {
     clearProxyPassword: false,
     proxyCredentialConfigured: false,
     enableAfterSave: true,
+    publishAdapterReady: false,
+    publishLiveVerified: false,
+    publishProfileName: '',
   });
 }
 
@@ -272,6 +281,21 @@ function openCreate() {
   dialog.value = true;
 }
 
+async function loadPublishSetting(siteId: string): Promise<void> {
+  try {
+    const catalog = await getPublishCatalog();
+    const found = catalog.items.find((entry) => entry.site_id === siteId);
+    draft.publishAdapterReady = Boolean(found?.adapter_ready);
+    draft.publishLiveVerified = Boolean(found?.live_verified);
+    draft.publishProfileName =
+      found?.profile_name && draft.publishAdapterReady ? `${found.profile_name}（内置）` : '';
+  } catch {
+    draft.publishAdapterReady = false;
+    draft.publishLiveVerified = false;
+    draft.publishProfileName = '';
+  }
+}
+
 function openEdit(item: Site) {
   resetDraft();
   Object.assign(draft, {
@@ -294,6 +318,7 @@ function openEdit(item: Site) {
     proxyCredentialConfigured: item.proxy_credential_configured,
   });
   dialog.value = true;
+  void loadPublishSetting(item.id);
 }
 
 function openDetail(item: Site) {
@@ -1054,6 +1079,36 @@ async function remove(item: Site) {
             <el-radio :value="false">停用</el-radio>
           </el-radio-group>
         </el-form-item>
+
+        <section v-if="editing" class="publish-setting-section">
+          <h4>发种</h4>
+          <div class="publish-setting-row">
+            <div>
+              <strong>
+                发种能力
+                <el-tag v-if="draft.publishLiveVerified" size="small" type="success">
+                  LIVE_VERIFIED
+                </el-tag>
+              </strong>
+              <p v-if="!draft.publishAdapterReady">该站点暂不支持发种（暂无内置发布规范）</p>
+              <p v-else>站点启用后即可作为发种目标站，无需单独开启发种开关</p>
+            </div>
+          </div>
+          <div class="publish-setting-info">
+            <div class="publish-setting-info-row">
+              <span>内置发布规范</span>
+              <strong>{{
+                draft.publishProfileName ||
+                (draft.publishAdapterReady ? '未匹配到内置规范' : '暂不支持发种')
+              }}</strong>
+            </div>
+            <p>由应用内置维护，随版本更新，不可编辑</p>
+          </div>
+          <p class="publish-setting-hint">
+            发种规范（字段映射、分类、截图与简介格式、禁转规则、独立 infohash
+            标签）均已内置，无需手动配置。
+          </p>
+        </section>
       </el-form>
       <template #footer>
         <el-button
@@ -1367,5 +1422,56 @@ async function remove(item: Site) {
 
 .site-status-dot--failed {
   background: var(--el-color-danger);
+}
+
+.publish-setting-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.publish-setting-section h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.publish-setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.publish-setting-row strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.publish-setting-row p,
+.publish-setting-info p,
+.publish-setting-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.publish-setting-info {
+  background: #f7f9fc;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.publish-setting-info-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.publish-setting-info-row span {
+  color: var(--muted);
+}
+.publish-setting-hint {
+  margin: 0;
 }
 </style>

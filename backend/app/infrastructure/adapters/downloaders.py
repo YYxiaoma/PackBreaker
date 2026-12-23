@@ -230,6 +230,10 @@ class DownloaderFileSelectionAdapter(Protocol):
     ) -> None: ...
 
 
+class DownloaderTrackerAppendAdapter(Protocol):
+    async def add_trackers(self, torrent_hash: str, urls: tuple[str, ...]) -> None: ...
+
+
 class QbittorrentWriteAdapter(Protocol):
     async def add_torrent(self, request: QbittorrentAddRequest) -> QbittorrentAddResult: ...
 
@@ -710,6 +714,21 @@ class QbittorrentAdapter:
             )
         return content
 
+    async def add_trackers(self, torrent_hash: str, urls: tuple[str, ...]) -> None:
+        normalized = _normalize_torrent_hash(torrent_hash)
+        cleaned = _normalize_tracker_urls(urls)
+        async with self._authenticated_client() as client:
+            response = await client.post(
+                f"{self._base_url}/api/v2/torrents/addTrackers",
+                data={"hash": normalized, "urls": "\n".join(cleaned)},
+            )
+            if response.status_code in {401, 403}:
+                raise DownloaderAdapterError("DOWNLOADER_AUTH_FAILED", "qBittorrent 认证失败")
+            if response.status_code not in {200, 204}:
+                raise DownloaderAdapterError(
+                    "DOWNLOADER_WRITE_FAILED", "qBittorrent 追加 tracker 失败"
+                )
+
     async def stop_torrent(self, torrent_hash: str) -> None:
         await self._torrent_action("stop", torrent_hash)
 
@@ -880,6 +899,23 @@ def _parse_add_result(response: httpx2.Response, webapi_version: str) -> Qbittor
         added_torrent_ids=normalized_ids,
         webapi_version=webapi_version,
     )
+
+
+def _normalize_tracker_urls(urls: tuple[str, ...]) -> tuple[str, ...]:
+    cleaned: list[str] = []
+    for raw in urls:
+        url = raw.strip()
+        if not url:
+            continue
+        if any(ch in url for ch in "\r\n\t ") or not url.lower().startswith(
+            ("http://", "https://")
+        ):
+            raise ValueError("tracker 地址必须是单个 HTTP(S) URL")
+        if url not in cleaned:
+            cleaned.append(url)
+    if not cleaned:
+        raise ValueError("至少需要一个 tracker 地址")
+    return tuple(cleaned)
 
 
 def _normalize_torrent_hash(value: str) -> str:
@@ -1349,6 +1385,16 @@ class TransmissionAdapter:
             return None
         return content
 
+    async def add_trackers(self, torrent_hash: str, urls: tuple[str, ...]) -> None:
+        cleaned = _normalize_tracker_urls(urls)
+        await self._rpc(
+            "torrent_set",
+            {
+                "ids": [_normalize_torrent_hash(torrent_hash)],
+                "tracker_add": list(cleaned),
+            },
+        )
+
     async def stop_torrent(self, torrent_hash: str) -> None:
         await self._torrent_action("torrent_stop", torrent_hash)
 
@@ -1484,6 +1530,7 @@ _TRANSMISSION_LEGACY_PARAM_KEYS = {
     "files_wanted": "files-wanted",
     "files_unwanted": "files-unwanted",
     "delete_local_data": "delete-local-data",
+    "tracker_add": "trackerAdd",
 }
 _TRANSMISSION_LEGACY_SESSION_FIELDS = {
     "download_dir": "download-dir",

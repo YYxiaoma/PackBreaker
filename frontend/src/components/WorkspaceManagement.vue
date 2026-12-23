@@ -7,6 +7,7 @@ import IyuuSettingManagement from './IyuuSettingManagement.vue';
 import NotificationManagement from './NotificationManagement.vue';
 import OperationalLogs from './OperationalLogs.vue';
 import SiteManagement from './SiteManagement.vue';
+import PublishSettingsPanel from './publish/PublishSettingsPanel.vue';
 
 import type { Route } from '../navigation';
 
@@ -18,6 +19,7 @@ defineProps<{ page: Route }>();
     <CookieCloudManagement v-if="page === '配置中心/CookieCloud配置'" />
     <SiteManagement v-else-if="page === '配置中心/站点配置'" />
     <DownloaderManagement v-else-if="page === '配置中心/下载器配置'" />
+    <PublishSettingsPanel v-else-if="page === '配置中心/发种配置'" />
     <IyuuSettingManagement v-else-if="page === '配置中心/IYUU配置'" />
 
     <NotificationManagement v-else-if="page === '系统管理/通知配置'" />

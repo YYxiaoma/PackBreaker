@@ -30,12 +30,14 @@ from backend.app.infrastructure.persistence.models import (
     CrossSeedRun,
     Downloader,
     OnboardingPreference,
+    PublishItem,
+    PublishTask,
     Site,
     UnpackDefinition,
     utc_now,
 )
 
-ONBOARDING_TOUR_VERSION = 1
+ONBOARDING_TOUR_VERSION = 2
 _PREFERENCE_ID = "default"
 
 
@@ -80,6 +82,18 @@ _CHECKLIST_ITEMS: tuple[OnboardingChecklistItemTemplate, ...] = (
         title="体验一次无副作用试运行",
         hint="在「辅种任务」执行一次试运行（候选预览或任务试运行均可）：只记录命中，不向下载器写入。",
         route="任务中心/辅种任务",
+    ),
+    OnboardingChecklistItemTemplate(
+        key="publish_task_created",
+        title="创建第一个发种任务",
+        hint="在「任务中心/发种任务」选择一种多站、一站多种或自制发种；需要已连接下载器、可发种站点与本地影片数据。",
+        route="任务中心/发种任务",
+    ),
+    OnboardingChecklistItemTemplate(
+        key="publish_reviewed",
+        title="审核并发布一个种子",
+        hint="打开审核页检查 AI 修正标注、截图与预检结果，确认发布。",
+        route="任务中心/发种任务",
     ),
 )
 
@@ -165,12 +179,18 @@ def _checklist_completion(session: Session) -> dict[str, bool]:
         .where(CrossSeedRun.result == CrossSeedRunResult.DRY_RUN.value)
         .limit(1)
     )
+    publish_task = session.scalar(select(PublishTask.id).limit(1))
+    publish_reviewed = session.scalar(
+        select(PublishItem.id).where(PublishItem.status.in_(["SUBMITTED", "SEEDING"])).limit(1)
+    )
     return {
         "site_ready": site_ok is not None,
         "downloader_ready": downloader_ok is not None,
         "iyuu_ready": iyuu_token is not None,
         "unpack_task_created": unpack_task is not None,
         "dry_run_completed": dry_run_batch is not None or dry_run_run is not None,
+        "publish_task_created": publish_task is not None,
+        "publish_reviewed": publish_reviewed is not None,
     }
 
 

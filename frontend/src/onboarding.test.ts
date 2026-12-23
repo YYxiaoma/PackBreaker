@@ -38,13 +38,15 @@ const VISIBLE_TARGETS: Record<string, FakeRect> = {
 };
 
 describe('onboarding tour steps', () => {
-  it('defines the approved six-step order with unique keys', () => {
+  it('defines the approved eight-step order with unique keys', () => {
     expect(TOUR_STEPS.map((step) => step.key)).toEqual([
       'welcome',
       'checklist',
       'navigation',
       'config',
       'tasks',
+      'publish',
+      'publish-review',
       'account',
     ]);
     expect(new Set(TOUR_STEPS.map((step) => step.key)).size).toBe(TOUR_STEPS.length);
@@ -58,12 +60,17 @@ describe('onboarding tour steps', () => {
 
   it('drops steps whose target is hidden but keeps targetless steps', () => {
     const steps = filterAvailableSteps(TOUR_STEPS, (selector) => selector === '[data-tour="nav"]');
-    expect(steps.map((step) => step.key)).toEqual(['welcome', 'navigation']);
+    expect(steps.map((step) => step.key)).toEqual([
+      'welcome',
+      'navigation',
+      'publish',
+      'publish-review',
+    ]);
   });
 
   it('falls back to the welcome step when no target is visible', () => {
     const steps = filterAvailableSteps(TOUR_STEPS, () => false);
-    expect(steps.map((step) => step.key)).toEqual(['welcome']);
+    expect(steps.map((step) => step.key)).toEqual(['welcome', 'publish', 'publish-review']);
   });
 
   it('builds all steps when every target exists inside the viewport', () => {
@@ -81,12 +88,18 @@ describe('onboarding tour steps', () => {
         '[data-tour="user-menu"]': { left: 1160, top: 820, width: 180, height: 44 },
       }),
     );
-    expect(steps.map((step) => step.key)).toEqual(['welcome', 'checklist', 'tasks']);
+    expect(steps.map((step) => step.key)).toEqual([
+      'welcome',
+      'checklist',
+      'tasks',
+      'publish',
+      'publish-review',
+    ]);
   });
 
   it('keeps only the welcome step when no DOM target is visible', () => {
     const steps = buildTourSteps(fakeDocument({ '[data-tour="nav"]': null }));
-    expect(steps.map((step) => step.key)).toEqual(['welcome']);
+    expect(steps.map((step) => step.key)).toEqual(['welcome', 'publish', 'publish-review']);
   });
 });
 

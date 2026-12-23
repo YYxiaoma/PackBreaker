@@ -18,6 +18,9 @@ from backend.app.infrastructure.persistence.models import (
     CrossSeedRun,
     Downloader,
     OnboardingPreference,
+    PublishItem,
+    PublishSource,
+    PublishTask,
     SecretRecord,
     Site,
     UnpackDefinition,
@@ -171,7 +174,7 @@ def test_get_onboarding_defaults_without_side_effects(tmp_path: Path) -> None:
         assert response.headers["cache-control"] == "no-store"
         body = response.json()
         assert body["tour"] == {
-            "current_version": 1,
+            "current_version": ONBOARDING_TOUR_VERSION,
             "seen_version": 0,
             "should_auto_start": True,
         }
@@ -183,11 +186,13 @@ def test_get_onboarding_defaults_without_side_effects(tmp_path: Path) -> None:
             "iyuu_ready",
             "unpack_task_created",
             "dry_run_completed",
+            "publish_task_created",
+            "publish_reviewed",
         ]
         assert items["iyuu_ready"]["optional"] is True
         assert all(item["completed"] is False for item in items.values())
         assert body["checklist"]["completed_count"] == 0
-        assert body["checklist"]["total_count"] == 5
+        assert body["checklist"]["total_count"] == 7
         assert body["checklist"]["all_completed"] is False
 
         with app.state.runtime.session_factory() as session:
@@ -276,6 +281,51 @@ def test_checklist_reflects_real_progress(tmp_path: Path) -> None:
                 )
             )
             session.add(_batch(dry_run=True, key="onboarding-dry-run", now=now))
+            publish_task_id = new_uuid()
+            publish_source_id = new_uuid()
+            session.add(
+                PublishTask(
+                    id=publish_task_id,
+                    type="ONE_SEED_MULTI_SITE",
+                    title="synthetic publish task",
+                    status="COMPLETED",
+                    options={},
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                PublishSource(
+                    id=publish_source_id,
+                    task_id=publish_task_id,
+                    ordinal=1,
+                    source_kind="LOCAL_MEDIA",
+                    name="synthetic movie",
+                    created_at=now,
+                    updated_at=now,
+                    data_state="READY",
+                    file_manifest=[],
+                    local_evidence={},
+                    source_flags={},
+                    site_params={},
+                    torrent_build_progress={},
+                )
+            )
+            session.flush()
+            session.add(
+                PublishItem(
+                    id=new_uuid(),
+                    task_id=publish_task_id,
+                    source_id=publish_source_id,
+                    target_site_id=new_uuid(),
+                    target_site_code="HDTIME",
+                    status="SEEDING",
+                    idempotency_key="synthetic-publish-item",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
             session.commit()
 
         complete = client.get("/api/v1/onboarding").json()
@@ -285,9 +335,11 @@ def test_checklist_reflects_real_progress(tmp_path: Path) -> None:
             "iyuu_ready",
             "unpack_task_created",
             "dry_run_completed",
+            "publish_task_created",
+            "publish_reviewed",
         ]
-        assert complete["checklist"]["completed_count"] == 5
-        assert complete["checklist"]["total_count"] == 5
+        assert complete["checklist"]["completed_count"] == 7
+        assert complete["checklist"]["total_count"] == 7
         assert complete["checklist"]["all_completed"] is True
     finally:
         client.__exit__(None, None, None)
@@ -324,9 +376,13 @@ def test_preferences_partial_update_and_persistence(tmp_path: Path) -> None:
         assert missing_csrf.status_code == 403
         assert missing_csrf.json()["code"] == "CSRF_INVALID"
 
-        first = client.put(path, json={"tour_seen_version": 1}, headers=_csrf(client))
+        first = client.put(
+            path,
+            json={"tour_seen_version": ONBOARDING_TOUR_VERSION},
+            headers=_csrf(client),
+        )
         assert first.status_code == 200
-        assert first.json()["tour"]["seen_version"] == 1
+        assert first.json()["tour"]["seen_version"] == ONBOARDING_TOUR_VERSION
         assert first.json()["tour"]["should_auto_start"] is False
         assert first.json()["preferences"] == {
             "checklist_collapsed": False,
@@ -335,7 +391,7 @@ def test_preferences_partial_update_and_persistence(tmp_path: Path) -> None:
 
         second = client.put(path, json={"checklist_collapsed": True}, headers=_csrf(client))
         assert second.status_code == 200
-        assert second.json()["tour"]["seen_version"] == 1
+        assert second.json()["tour"]["seen_version"] == ONBOARDING_TOUR_VERSION
         assert second.json()["preferences"] == {
             "checklist_collapsed": True,
             "checklist_hidden": False,
@@ -349,7 +405,7 @@ def test_preferences_partial_update_and_persistence(tmp_path: Path) -> None:
         }
 
         reloaded = client.get("/api/v1/onboarding").json()
-        assert reloaded["tour"]["seen_version"] == 1
+        assert reloaded["tour"]["seen_version"] == ONBOARDING_TOUR_VERSION
         assert reloaded["tour"]["should_auto_start"] is False
         assert reloaded["preferences"] == {
             "checklist_collapsed": True,

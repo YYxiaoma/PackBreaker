@@ -95,7 +95,9 @@ def apply_security_headers(*, path: str, scheme: str, headers: MutableHeaders) -
     elif path == "/":
         csp = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
+            # 审核页需要预览用户填写的外链海报（豆瓣/TMDb/图床等），允许被动图片源；
+            # 脚本、样式与接口连接仍限定同源。
+            "img-src 'self' data: https: http:; font-src 'self' data:; connect-src 'self'; "
             "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         )
     else:

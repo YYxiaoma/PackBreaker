@@ -20,8 +20,18 @@ def test_checklist_has_expected_order_and_optional_flag() -> None:
         "iyuu_ready",
         "unpack_task_created",
         "dry_run_completed",
+        "publish_task_created",
+        "publish_reviewed",
     ]
-    assert [item.optional for item in items] == [False, False, True, False, False]
+    assert [item.optional for item in items] == [
+        False,
+        False,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
     assert items[0].completed is True
     assert all(item.completed is False for item in items[1:])
     assert all(item.title and item.hint and item.route for item in items)

@@ -122,6 +122,28 @@ class SiteKind(StrEnum):
     XINGYUNGE = "XINGYUNGE"
     YINGK = "YINGK"
     YINGUSKG = "YINGUSKG"
+    COLAPT = "COLAPT"
+    CRABPT = "CRABPT"
+    HDBAO = "HDBAO"
+    HDCLONE = "HDCLONE"
+    HXPT = "HXPT"
+    ILOLICON = "ILOLICON"
+    LONGPT = "LONGPT"
+    LUCKPT = "LUCKPT"
+    OSHEN = "OSHEN"
+    PANDAPT = "PANDAPT"
+    PTCAFE = "PTCAFE"
+    PTFANS = "PTFANS"
+    PTLOVER = "PTLOVER"
+    PTSKIT = "PTSKIT"
+    QINGWAPT = "QINGWAPT"
+    SUNNY = "SUNNY"
+    TTG = "TTG"
+    UPXIN = "UPXIN"
+    YEMAPT = "YEMAPT"
+    YINGHUA = "YINGHUA"
+    ZHUQUE = "ZHUQUE"
+    ZMPT = "ZMPT"
     ZRPT = "ZRPT"
 
 
@@ -1316,6 +1338,226 @@ SITE_PROFILE_REGISTRY: dict[SiteKind, SiteProfile] = {
         supports_browser_emulation=True,
         support_status=SiteSupportStatus.SUPPORTED,
     ),
+    SiteKind.COLAPT: SiteProfile(
+        kind=SiteKind.COLAPT,
+        display_name="可乐",
+        base_url="https://www.colapt.com",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.CRABPT: SiteProfile(
+        kind=SiteKind.CRABPT,
+        display_name="蟹黄堡",
+        base_url="https://crabpt.vip",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.HDBAO: SiteProfile(
+        kind=SiteKind.HDBAO,
+        display_name="红豆包",
+        base_url="https://hdbao.cc",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.HDCLONE: SiteProfile(
+        kind=SiteKind.HDCLONE,
+        display_name="HDClone",
+        base_url="https://pt.hdclone.top",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.HXPT: SiteProfile(
+        kind=SiteKind.HXPT,
+        display_name="好学",
+        base_url="https://www.hxpt.org",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.ILOLICON: SiteProfile(
+        kind=SiteKind.ILOLICON,
+        display_name="爱萝莉",
+        base_url="https://mua.xloli.cc",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.LONGPT: SiteProfile(
+        kind=SiteKind.LONGPT,
+        display_name="龙PT",
+        base_url="https://longpt.org",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.LUCKPT: SiteProfile(
+        kind=SiteKind.LUCKPT,
+        display_name="幸运",
+        base_url="https://pt.luckpt.de",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.OSHEN: SiteProfile(
+        kind=SiteKind.OSHEN,
+        display_name="奥申",
+        base_url="https://www.oshen.win",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.PANDAPT: SiteProfile(
+        kind=SiteKind.PANDAPT,
+        display_name="熊猫",
+        base_url="https://pandapt.net",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.PTCAFE: SiteProfile(
+        kind=SiteKind.PTCAFE,
+        display_name="咖啡",
+        base_url="https://ptcafe.club",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.PTFANS: SiteProfile(
+        kind=SiteKind.PTFANS,
+        display_name="PTFans",
+        base_url="https://ptfans.cc",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.PTLOVER: SiteProfile(
+        kind=SiteKind.PTLOVER,
+        display_name="AFun",
+        base_url="https://www.ptlover.cc",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.PTSKIT: SiteProfile(
+        kind=SiteKind.PTSKIT,
+        display_name="PTSkit",
+        base_url="https://pt.ptskit.org",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.QINGWAPT: SiteProfile(
+        kind=SiteKind.QINGWAPT,
+        display_name="青蛙",
+        base_url="https://www.qingwapt.com",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.SUNNY: SiteProfile(
+        kind=SiteKind.SUNNY,
+        display_name="Sunny",
+        base_url="https://sunnypt.top",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.TTG: SiteProfile(
+        kind=SiteKind.TTG,
+        display_name="TTG",
+        base_url="https://totheglory.im",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.UPXIN: SiteProfile(
+        kind=SiteKind.UPXIN,
+        display_name="好多油",
+        base_url="https://pt.upxin.net",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.YEMAPT: SiteProfile(
+        kind=SiteKind.YEMAPT,
+        display_name="YemaPT",
+        base_url="https://www.yemapt.org",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.YINGHUA: SiteProfile(
+        kind=SiteKind.YINGHUA,
+        display_name="樱花PT",
+        base_url="https://pt.yinghuapt.top",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.ZHUQUE: SiteProfile(
+        kind=SiteKind.ZHUQUE,
+        display_name="朱雀",
+        base_url="https://zhuque.in",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
+    SiteKind.ZMPT: SiteProfile(
+        kind=SiteKind.ZMPT,
+        display_name="织梦",
+        base_url="https://zmpt.cc",
+        credential_kind=SiteCredentialKind.COOKIE,
+        search_interval_seconds=2.0,
+        supports_user_agent=True,
+        supports_browser_emulation=True,
+        support_status=SiteSupportStatus.SUPPORTED,
+    ),
 }
 
 
@@ -1442,6 +1684,28 @@ PERSISTED_SITE_KINDS = frozenset(
         SiteKind.XINGYUNGE,
         SiteKind.YINGK,
         SiteKind.YINGUSKG,
+        SiteKind.COLAPT,
+        SiteKind.CRABPT,
+        SiteKind.HDBAO,
+        SiteKind.HDCLONE,
+        SiteKind.HXPT,
+        SiteKind.ILOLICON,
+        SiteKind.LONGPT,
+        SiteKind.LUCKPT,
+        SiteKind.OSHEN,
+        SiteKind.PANDAPT,
+        SiteKind.PTCAFE,
+        SiteKind.PTFANS,
+        SiteKind.PTLOVER,
+        SiteKind.PTSKIT,
+        SiteKind.QINGWAPT,
+        SiteKind.SUNNY,
+        SiteKind.TTG,
+        SiteKind.UPXIN,
+        SiteKind.YEMAPT,
+        SiteKind.YINGHUA,
+        SiteKind.ZHUQUE,
+        SiteKind.ZMPT,
         SiteKind.ZRPT,
     }
 )

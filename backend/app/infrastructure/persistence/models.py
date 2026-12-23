@@ -3098,3 +3098,275 @@ class OnboardingPreference(Base):
     version: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+# ---------------------------------------------------------------------------
+# 发种（种子发布）
+# ---------------------------------------------------------------------------
+
+
+class PublishTask(Base):
+    __tablename__ = "publish_task"
+    __table_args__ = (
+        Index("ix_publish_task_status", "status"),
+        Index("ix_publish_task_created", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ANALYZING")
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class PublishSource(Base):
+    __tablename__ = "publish_source"
+    __table_args__ = (
+        Index("ix_publish_source_task", "task_id", "ordinal"),
+        Index("ix_publish_source_infohash", "source_infohash"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_task.id", ondelete="CASCADE"), nullable=False
+    )
+    ordinal: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    source_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_site_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_torrent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_infohash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    name: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    total_size: Mapped[int] = mapped_column(BigInteger(), nullable=False, default=0)
+    file_manifest: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    local_root: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    local_evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    data_state: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_flags: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    site_params: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    torrent_artifact_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    working_infohash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    torrent_build_state: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="NOT_REQUIRED"
+    )
+    torrent_build_progress: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    torrent_build_checkpoint_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishItem(Base):
+    __tablename__ = "publish_item"
+    __table_args__ = (
+        Index("ix_publish_item_task", "task_id"),
+        Index("ix_publish_item_source", "source_id"),
+        Index("ix_publish_item_status", "status"),
+        UniqueConstraint("task_id", "source_id", "target_site_id", name="uq_publish_item_target"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_task.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_source.id", ondelete="CASCADE"), nullable=False
+    )
+    target_site_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    target_site_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ANALYZING")
+    reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    source_revision: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
+    override_fields: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    derived_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    approved_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    remote_torrent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    remote_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    downloader_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    seed_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    seed_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    published_torrent_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    seeded_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishDraft(Base):
+    __tablename__ = "publish_draft"
+
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_source.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    ai_changes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishDraftRevision(Base):
+    __tablename__ = "publish_draft_revision"
+    __table_args__ = (Index("ix_publish_draft_revision_source", "source_id", "revision"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_source.id", ondelete="CASCADE"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer(), nullable=False)
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    ai_changes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="INIT")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishAsset(Base):
+    __tablename__ = "publish_asset"
+    __table_args__ = (Index("ix_publish_asset_source", "source_id", "kind"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_source.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    file_path: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    width: Mapped[int | None] = mapped_column(Integer(), nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer(), nullable=True)
+    bytes: Mapped[int] = mapped_column(BigInteger(), nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    selected: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+    origin: Mapped[str] = mapped_column(String(32), nullable=False, default="EXTRACTED")
+    upload_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    upload_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="READY")
+    warning: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishPrecheck(Base):
+    __tablename__ = "publish_precheck"
+    __table_args__ = (Index("ix_publish_precheck_item", "item_id", "kind"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_item.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    message: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishAiReview(Base):
+    __tablename__ = "publish_ai_review"
+    __table_args__ = (Index("ix_publish_ai_review_source", "source_id", "draft_revision"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_task.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_source.id", ondelete="CASCADE"), nullable=False
+    )
+    base_revision: Mapped[int] = mapped_column(Integer(), nullable=False)
+    draft_revision: Mapped[int] = mapped_column(Integer(), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False, default="publish-ai-v1")
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    summary: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    changes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishReviewDecisionRecord(Base):
+    __tablename__ = "publish_review_decision"
+    __table_args__ = (Index("ix_publish_review_decision_item", "item_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_item.id", ondelete="CASCADE"), nullable=False
+    )
+    source_revision: Mapped[int] = mapped_column(Integer(), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    operator: Mapped[str] = mapped_column(String(64), nullable=False, default="admin")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishQueueEntry(Base):
+    __tablename__ = "publish_queue_entry"
+    __table_args__ = (
+        Index("ix_publish_queue_state", "state", "scheduled_at"),
+        Index("ix_publish_queue_task", "task_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_task.id", ondelete="CASCADE"), nullable=False
+    )
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_item.id", ondelete="CASCADE"), nullable=False
+    )
+    priority: Mapped[int] = mapped_column(Integer(), nullable=False, default=10)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="WAITING")
+    scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
+    next_retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishJournal(Base):
+    __tablename__ = "publish_journal"
+    __table_args__ = (Index("ix_publish_journal_item", "item_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("publish_item.id", ondelete="CASCADE"), nullable=False
+    )
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    intent_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    result: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    request_summary: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    response_summary: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    remote_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class SitePublishSetting(Base):
+    __tablename__ = "site_publish_setting"
+
+    site_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    site_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    profile_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+
+
+class PublishSetting(Base):
+    __tablename__ = "publish_setting"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default="default")
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer(), nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
