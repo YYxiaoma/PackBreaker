@@ -230,6 +230,19 @@ const path = require('node:path');
       if(route.request().method()==='PUT')return fulfillJson(route,e2eOnboardingState());
       return fulfillJson(route,{code:'METHOD_NOT_ALLOWED',detail:'E2E onboarding method'},405);
     });
+    // 发种概览、站点发布统计与发种目录：浏览器门禁显式 mock，避免依赖真实后端。
+    await page.route('**/api/v1/publish/stats**',route=>fulfillJson(route,{
+      total_success:0,total_existing:0,total_failed:0,sites:[],
+      todo:{pending_review:0,needs_manual:0,publishing:0,failed_today:0},
+    }));
+    await page.route('**/api/v1/publish/capabilities',route=>fulfillJson(route,{
+      media:{ffmpeg:'ffmpeg',ffprobe:'ffprobe',mediainfo:'mediainfo',zscale:true,libplacebo:true,ready:true},
+      image_host:{provider:'pixhost',pixhost_domain:'pixhost.to',endpoint_configured:false,auth_configured:false},
+      prechecks:{dupe_enabled:true,transfer_check_enabled:true,dupe_size_tolerance_mb:1024},
+      ptgen:{configured:false,enabled_nodes:[]},
+      ai:{configured:false,revise_enabled:false},
+    }));
+    await page.route('**/api/v1/publish/catalog',route=>fulfillJson(route,{items:[],catalog:[]}));
     // Template listing is a first-class Task Center API; keep the browser gate fully isolated.
     await page.route('**/api/v1/unpack/templates',route=>fulfillJson(route,{items:[]}));
     await page.route('**/api/v1/system/health',route=>fulfillJson(route,{
