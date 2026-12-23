@@ -3176,3 +3176,27 @@ def test_apply_wave_cap_non_positive_and_zero_interval_boundaries(tmp_path: Path
         assert first_entry is not None and second_entry is not None
         assert first_entry.scheduled_at == now
         assert second_entry.scheduled_at == now + timedelta(seconds=1)
+
+
+def test_publish_service_skips_inaccessible_legacy_publish_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _factory, _site_id, _calls = _setup(tmp_path)
+    legacy_root = tmp_path / "data" / "publish"
+    original_is_dir = Path.is_dir
+
+    def deny_legacy_root(self: Path) -> bool:
+        if self == legacy_root:
+            raise PermissionError(13, "Permission denied", str(self))
+        return original_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", deny_legacy_root)
+
+    migrated = PublishService(
+        service._session_factory,
+        service._secret_store,
+        data_root=tmp_path / "data",
+        config_root=tmp_path / "config",
+    )
+    assert migrated._legacy_publish_root == legacy_root
+    assert not (tmp_path / "config" / "publish").exists()

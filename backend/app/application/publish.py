@@ -888,7 +888,14 @@ class PublishService:
     def _migrate_legacy_publish_root(self) -> None:
         """把旧版落在 data_root/publish 的发种产物迁移到 config_root/publish。"""
         legacy_root = self._legacy_publish_root
-        if legacy_root is None or not legacy_root.is_dir():
+        if legacy_root is None:
+            return
+        try:
+            is_legacy_dir = legacy_root.is_dir()
+        except OSError:
+            _logger.warning("无法访问旧发种目录，已跳过迁移：%s", legacy_root)
+            return
+        if not is_legacy_dir:
             return
         target_root = self._publish_root
         try:
