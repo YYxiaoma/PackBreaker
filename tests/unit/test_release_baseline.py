@@ -10,20 +10,20 @@ from scripts.validate_release_baseline import load_release_baseline, project_ver
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_repository_release_baseline_is_immutable_v141_multiarch() -> None:
+def test_repository_release_baseline_is_immutable_v150_multiarch() -> None:
     baseline = load_release_baseline()
 
-    assert baseline.version == "1.4.1"
-    assert baseline.tag == "v1.4.1"
-    assert baseline.commit == "081b10d10c01ee6e1fad1d1b9e343a69516821c2"
+    assert baseline.version == "1.5.0"
+    assert baseline.tag == "v1.5.0"
+    assert baseline.commit == "f0e186392a319b5cd103df07aab4d3f03cdd041e"
     assert baseline.format_version == 2
     assert baseline.platform == "multi"
     assert baseline.platforms == ("linux/amd64", "linux/arm64")
-    assert baseline.alembic_revision == "0077_onboarding_preference"
-    assert baseline.release_workflow_run_id == 49801544071
+    assert baseline.alembic_revision == "0080_publish_approved_snapshot"
+    assert baseline.release_workflow_run_id == 51361693738
     assert baseline.immutable_image == (
         "ghcr.io/yyxiaoma/packbreaker@"
-        "sha256:f320ffae0841ac22f0eebc2a4560f69dbcaba4ede6230c06b9a1204b0421f194"
+        "sha256:56df28a7ed338dcf18d77e328ad9f99606d3223cfbd46b8f2747b303a028c538"
     )
 
 
